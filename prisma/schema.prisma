@@ -51,6 +51,13 @@ model MarketOdd {
   updatedAt         DateTime @updatedAt
 }
 
+model OddsApiCache {
+  sportKey  String   @id
+  events    Json
+  fetchedAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model BetLog {
   id         String   @id @default(uuid())
   matchId    String?

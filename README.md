@@ -3,45 +3,42 @@
 ![Status: Active Development](https://img.shields.io/badge/status-active%20development-orange)
 ![TypeScript](https://img.shields.io/badge/TypeScript-blue?logo=typescript&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-black?logo=next.js&logoColor=white)
-![Playwright](https://img.shields.io/badge/Playwright-2EAD33?logo=playwright&logoColor=white)
 ![Prisma](https://img.shields.io/badge/Prisma-2D3748?logo=prisma&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
 ![Work in Progress](https://img.shields.io/badge/WIP-in%20progress-yellow)
 
-An automated football-odds pipeline that collects bookmaker prices, stores normalized fixtures and odds history, estimates fair probabilities, and surfaces potential positive expected value (+EV) opportunities in a Next.js dashboard.
+An odds-filtering and bet-tracking application that caches football markets from The Odds API, compares prices with configurable filters, and records bets in a Next.js dashboard.
 
-> **Work in Progress:** This project is under active development. Scraping behavior, supported markets, and analysis features may change.
+> **Work in Progress:** Supported markets, leagues, and analysis features may change.
 
 ## Overview
 
-Football odds are published across dynamic bookmaker pages, where prices can be difficult to collect consistently and compare directly. This project automates the pipeline from fixture discovery to market analysis:
+The app loads football fixtures and bookmaker odds from The Odds API and provides:
 
-1. A Playwright-based scraper reads match and odds data from supported pages.
-2. Prisma persists normalized fixtures and timestamped odds records.
-3. The analysis layer removes the bookmaker's implied margin (vig) to estimate fair market probabilities.
-4. The dashboard presents fixtures, odds, and calculated discrepancies for review.
+1. A server-side API route fetches selected leagues and stores responses in a PostgreSQL cache for 30 minutes.
+2. The `/odds` page filters cached `h2h` markets in the browser, without making API requests for each filter change.
+3. Optional Pinnacle prices are de-vigged to estimate fair probabilities and expected value.
+4. The dashboard and bankroll tracker present existing match data and recorded bets.
 
-Comparing raw odds alone can be misleading: a bookmaker's prices include a margin, and prices from different markets or timestamps are not directly comparable. The tracker normalizes outcomes and prices so that market-level comparisons and candidate +EV opportunities can be identified more clearly.
+Comparing raw odds alone can be misleading: bookmaker prices include a margin, and prices from different markets or timestamps are not directly comparable. Estimates depend on data freshness and market comparability and are not guarantees of profit.
 
-Scraping is subject to each source's terms of service and applicable laws. This project does not guarantee that a source will remain available or that displayed opportunities will be profitable.
+The application does not scrape bookmaker websites or use headless browsers.
 
 ## Architecture & Tech Stack
 
 - **Frontend:** Next.js App Router and TypeScript for the dashboard, with modular CSS and shared global theme tokens.
-- **Automation layer:** Playwright for browser-based collection from dynamic football-odds pages.
-- **Data layer:** Prisma ORM with PostgreSQL or SQLite, storing normalized fixture and historical-odds data.
+- **Odds provider:** The Odds API, called only from server-side routes.
+- **Data layer:** Prisma ORM with PostgreSQL, storing normalized fixture data, bankroll entries, and API response cache.
 - **Analysis layer:** TypeScript calculations for implied probabilities, vig removal, fair odds, and expected value.
-- **Data flow:** Scrape → normalize → persist → calculate → display.
+- **Data flow:** The Odds API → PostgreSQL cache → local filtering → display.
 
-## Engineering Challenges Solved
+## Odds cache and value estimates
 
-### Resilient collection from dynamic pages
-
-Odds pages may render through client-side hydration, update asynchronously, or keep network connections open after the useful content is available. The scraper uses browser automation to observe rendered page state rather than relying only on the initial HTML response. Waiting strategies account for dynamic content and network activity, while selectors and parsing logic translate page data into normalized records. Scraping should remain bounded and observable: source changes, missing data, and navigation failures need to be surfaced rather than treated as successful collections.
-
-### Normalized fixtures and historical prices
-
-Fixtures and odds are different entities with different lifecycles. A normalized relational model keeps fixture identity separate from time-dependent market prices, allowing odds to be recorded as history instead of overwriting previous observations. Prisma provides a typed data-access layer and schema migrations, while PostgreSQL and SQLite support production and local-development workflows. Stable fixture and outcome relationships are essential for comparing prices consistently across collection runs.
+The `/odds` page covers ten configurable European domestic leagues and three UEFA
+club competitions, plus the Turkish Super Lig. Each selected league's
+response is stored in PostgreSQL for 30 minutes. Filter changes use the data
+already loaded by the browser; explicit refreshes only request leagues whose
+cache has expired.
 
 ### Fair probability and expected value
 
@@ -79,15 +76,14 @@ A positive value indicates theoretical positive expected value under that probab
 
 ### Completed
 
-- [x] Playwright-based odds scraper
+- [x] The Odds API league filtering with a PostgreSQL cache
 - [x] Prisma schema for fixtures and odds data
 - [x] De-vigging and fair-probability calculations
 - [x] Dashboard tables for reviewing fixtures and market data
 
 ### Upcoming
 
-- [ ] Add a cron-based scheduler for recurring collection
-- [ ] Aggregate and compare prices across multiple bookmakers
+- [ ] Add a scheduled refresh for selected league caches
 - [ ] Add webhook alerts for configurable market discrepancies and +EV candidates
 
 ## Local Setup
@@ -95,8 +91,7 @@ A positive value indicates theoretical positive expected value under that probab
 ### Prerequisites
 
 - Node.js and npm
-- A supported database: PostgreSQL or SQLite
-- Playwright-compatible browser dependencies for your operating system
+- PostgreSQL (the current Prisma schema uses the PostgreSQL provider)
 
 ### Install and run
 
@@ -106,15 +101,7 @@ A positive value indicates theoretical positive expected value under that probab
    npm install
    ```
 
-2. **Install the Playwright browser:**
-
-   ```bash
-   npx playwright install chromium
-   ```
-
-   Install any additional operating-system dependencies required by Playwright for your platform.
-
-3. **Create your local environment file:**
+2. **Create your local environment file:**
 
    macOS/Linux:
 
@@ -128,21 +115,54 @@ A positive value indicates theoretical positive expected value under that probab
    Copy-Item .env.example .env
    ```
 
-4. **Configure the database connection** in `.env`. Set `DATABASE_URL` to match the provider configured in the Prisma schema. For example, a local SQLite database may use a file URL, while PostgreSQL requires a valid database connection URL. Update any other required environment variables documented in `.env.example`.
+3. **Configure the database connection** in `.env`. Set `DATABASE_URL` to a PostgreSQL connection URL matching the provider configured in `prisma/schema.prisma`. For the Odds API filter, also set `ODDS_API_KEY` to your The Odds API key. Keep this key in server environment variables; never expose it in client-side code.
 
-5. **Apply the Prisma development migration:**
+4. **Apply the Prisma schema and generate the client:**
 
    ```bash
-   npx prisma migrate dev
+   npx prisma db push
+   npx prisma generate
    ```
 
-6. **Start the Next.js development server:**
+5. **Start the Next.js development server:**
 
    ```bash
    npm run dev
    ```
 
    Open the local URL printed by Next.js in your browser.
+
+### Odds filter
+
+The `/odds` page searches the `h2h` (1X2) market across the configured European
+leagues and UEFA club competitions. Select leagues and use **Atualizar odds selecionadas** to
+load their prices. Each league is cached in PostgreSQL for 30 minutes; another
+refresh during that period reads the cache instead of spending more API
+credits. Changing the target odd, tolerance, result, bookmaker criterion, or
+league selection filters the already-loaded data without calling The Odds API.
+Updating a league that has no fresh cache uses one API request/credit for that
+league, so select only the leagues you need to conserve the free monthly quota.
+When Pinnacle offers a complete 1X2 market, the page also removes its margin by
+normalizing the inverse odds, shows the resulting fair probability/odd, and
+estimates EV against the best available price as `(fair probability × best odd) - 1`.
+This is an estimate, not a guarantee of profit.
+
+To try it locally:
+
+1. Copy `.env.example` to `.env` and set `DATABASE_URL` and `ODDS_API_KEY`.
+2. Run `npx prisma db push` and `npx prisma generate` after pulling schema
+   changes.
+3. Run `npm run dev`, open `/odds`, select one or more leagues, then click
+   **Atualizar odds selecionadas**.
+4. Adjust the filters locally. To add a result, enter the Portuguese bookmaker,
+   actual decimal odd, and stake; it is saved as a pending bet and appears in
+   `/bankroll`.
+
+On Vercel, configure `DATABASE_URL` and `ODDS_API_KEY` in the project's
+Environment Variables for every environment where the app runs. Apply
+`npx prisma db push` against that database before using the new page. This
+feature calls The Odds API only from a server route; it does not use scraping or
+headless browsers.
 
 ### Bankroll tracker
 
@@ -168,7 +188,7 @@ npx prisma generate
 
 This repository currently has no checked-in Prisma migration history, so `db push`
 is used to add the new nullable match relation and tracker fields without resetting
-the existing SQLite database. Stop the Next.js development server before running
+the existing PostgreSQL database. Stop the Next.js development server before running
 these Prisma commands on Windows so its loaded query-engine file does not prevent
 client regeneration; restart the server afterward. For spreadsheet imports, use `.xlsx` or `.csv` files
 with the date in column A, bet type in E, stake in F, and net result in G. The

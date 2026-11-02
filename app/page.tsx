@@ -214,8 +214,6 @@ export default function Home() {
 	const [onlyValue, setOnlyValue] = useState(false);
 	const [selectedLeague, setSelectedLeague] = useState("all");
 	const [reloadKey, setReloadKey] = useState(0);
-	const [isSyncing, setIsSyncing] = useState(false);
-	const [syncError, setSyncError] = useState<string | null>(null);
 	const [analysisByMatch, setAnalysisByMatch] = useState<
 		Record<string, AnalysisState>
 	>({});
@@ -255,41 +253,6 @@ export default function Home() {
 		void loadMatches();
 		return () => controller.abort();
 	}, [reloadKey]);
-
-	async function handleSync() {
-		setIsSyncing(true);
-		setSyncError(null);
-
-		try {
-			const response = await fetch("/api/sync", { method: "POST" });
-			if (!response.ok) {
-				let data: { error?: string } | null = null;
-				try {
-					data = (await response.json()) as { error?: string };
-				} catch {
-					data = null;
-				}
-				throw new Error(
-					data?.error ??
-						`Não foi possível sincronizar as odds (HTTP ${response.status}).`,
-				);
-			}
-
-			const result: { success?: boolean } = await response.json();
-			if (!result.success) {
-				throw new Error("A sincronização não foi concluída com sucesso.");
-			}
-		} catch (syncFailure) {
-			setSyncError(
-				syncFailure instanceof Error
-					? syncFailure.message
-					: "Ocorreu um erro ao sincronizar as odds.",
-			);
-		} finally {
-			setReloadKey((key) => key + 1);
-			setIsSyncing(false);
-		}
-	}
 
 	async function handleAnalyzeBet(
 		match: MatchRecord,
@@ -427,31 +390,18 @@ export default function Home() {
 								</p>
 							</div>
 						</div>
-						<button
-							type="button"
-							onClick={handleSync}
-							disabled={isSyncing}
-							className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-md bg-emerald-400 px-4 text-sm font-semibold text-[#10251a] transition-colors hover:bg-emerald-300 disabled:cursor-wait disabled:opacity-70"
+						<Link
+							href="/odds"
+							className="inline-flex h-11 shrink-0 items-center justify-center rounded-md border border-emerald-300/50 px-4 text-sm font-semibold text-emerald-100 transition-colors hover:bg-white/10"
 						>
-							{isSyncing && (
-								<span
-									className="size-4 animate-spin rounded-full border-2 border-[#10251a]/30 border-t-[#10251a]"
-									aria-hidden="true"
-								/>
-							)}
-							{isSyncing ? "A sincronizar..." : "Sincronizar Odds Reais"}
-						</button>
+							Filtrar jogos
+						</Link>
 						<Link
 							href="/bankroll"
 							className="inline-flex h-11 shrink-0 items-center justify-center rounded-md border border-white/25 px-4 text-sm font-semibold text-emerald-50 transition-colors hover:bg-white/10"
 						>
 							Banca &amp; Apostas
 						</Link>
-						{syncError && (
-							<p className="text-xs text-rose-200 sm:absolute sm:right-0 sm:top-full sm:z-10 sm:mt-2" role="alert">
-								{syncError}
-							</p>
-						)}
 					</div>
 				</div>
 			</header>
