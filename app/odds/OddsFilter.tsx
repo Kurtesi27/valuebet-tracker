@@ -1,15 +1,27 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ODDS_LEAGUES, type OddsLeagueKey } from "@/lib/odds-leagues";
-import {
-	calculateExpectedValue,
-	devigOdds,
-} from "@/lib/math/bettingEngine";
 
 type Outcome = "home" | "draw" | "away";
-type Criterion = "best" | "average" | "bookmaker";
+
+type Confidence = {
+	probabilities: Record<Outcome, number>;
+	source: "market" | "elo" | "hybrid";
+	historyMatches: number;
+	homeTeamMatches: number;
+	awayTeamMatches: number;
+	historySource: string | null;
+	homeElo: number | null;
+	awayElo: number | null;
+	homeForm: ("V" | "E" | "D")[];
+	awayForm: ("V" | "E" | "D")[];
+	homeOpponentEloAverage: number | null;
+	awayOpponentEloAverage: number | null;
+	homeOpponentEloCount: number;
+	awayOpponentEloCount: number;
+};
 
 type Fixture = {
 	id: string;
@@ -18,6 +30,7 @@ type Fixture = {
 	startsAt: string;
 	homeTeam: string;
 	awayTeam: string;
+	confidence: Confidence | null;
 	bookmakers: {
 		key: string;
 		name: string;
@@ -34,82 +47,117 @@ type CacheSnapshot = {
 		name: string;
 		fetchedAt: string | null;
 		eventCount: number;
+		historyFetchedAt: string | null;
+		historyMatchCount: number;
+		historySource: string | null;
 	}[];
+};
+
+type MarketQuote = {
+	odd: number;
+	bookmaker: string;
 };
 
 type Candidate = {
 	fixture: Fixture;
-	outcome: Outcome;
-	odd: number;
-	bookmaker: string;
-	distance: number;
-	pinnacleFairProbability: number | null;
-	pinnacleFairOdd: number | null;
-	valueVsBest: number | null;
+	markets: Record<Outcome, MarketQuote | null>;
 };
 
 const OUTCOMES: { value: Outcome; label: string }[] = [
-	{ value: "home", label: "Casa" },
+	{ value: "home", label: "Vitória casa" },
 	{ value: "draw", label: "Empate" },
-	{ value: "away", label: "Fora" },
+	{ value: "away", label: "Vitória fora" },
 ];
 
 const dateFormatter = new Intl.DateTimeFormat("pt-PT", {
 	dateStyle: "medium",
 	timeStyle: "short",
 });
+function toDateInputValue(date: Date): string {
+	const year = date.getFullYear();
+	const month = String(date.getMonth() + 1).padStart(2, "0");
+	const day = String(date.getDate()).padStart(2, "0");
+	return `${year}-${month}-${day}`;
+}
+
+function addDaysToDateInput(value: string, days: number): string {
+	const date = new Date(`${value}T12:00:00`);
+	date.setDate(date.getDate() + days);
+	return toDateInputValue(date);
+}
+
+function getLocalDate(value: string): string {
+	const date = new Date(value);
+	return toDateInputValue(date);
+}
+
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const oddFormatter = new Intl.NumberFormat("pt-PT", {
 	minimumFractionDigits: 2,
 	maximumFractionDigits: 2,
 });
+const percentageFormatter = new Intl.NumberFormat("pt-PT", {
+	style: "percent",
+	maximumFractionDigits: 1,
+});
+const eloFormatter = new Intl.NumberFormat("pt-PT", {
+	minimumFractionDigits: 0,
+	maximumFractionDigits: 1,
+});
+const formLabels: Record<"V" | "E" | "D", string> = {
+	V: "Vitória",
+	E: "Empate",
+	D: "Derrota",
+};
+const formStyles: Record<"V" | "E" | "D", string> = {
+	V: "bg-emerald-100 text-emerald-800",
+	E: "bg-amber-100 text-amber-800",
+	D: "bg-rose-100 text-rose-800",
+};
 
-function getPinnacleComparison(
-	fixture: Fixture,
-	outcome: Outcome,
-): Pick<
-	Candidate,
-	"pinnacleFairProbability" | "pinnacleFairOdd" | "valueVsBest"
-> {
-	const pinnacle = fixture.bookmakers.find(({ key, name }) =>
-		`${key} ${name}`.toLocaleLowerCase("en").includes("pinnacle"),
+function TeamRecentStats({
+	name,
+	elo,
+	form,
+	opponentAverage,
+	opponentCount,
+	alignRight = false,
+}: {
+	name: string;
+	elo: number | null | undefined;
+	form: ("V" | "E" | "D")[];
+	opponentAverage: number | null;
+	opponentCount: number;
+	alignRight?: boolean;
+}) {
+	return (
+		<div className={alignRight ? "min-w-0 text-right" : "min-w-0"}>
+			<p className="text-xs text-[var(--muted)]">
+				Elo {elo === null || elo === undefined ? "—" : eloFormatter.format(elo)}
+			</p>
+			<h3 className="truncate text-base font-semibold sm:text-lg">{name}</h3>
+			<div
+				className={`mt-1 flex min-h-6 flex-wrap gap-1 ${alignRight ? "justify-end" : ""}`}
+				aria-label={`Forma recente de ${name}`}
+			>
+				{form.length > 0 ? form.map((result, index) => (
+					<span
+						key={`${result}-${index}`}
+						title={formLabels[result]}
+						className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${formStyles[result]}`}
+					>
+						{result}
+					</span>
+				)) : (
+					<span className="text-xs text-[var(--muted)]">Forma indisponível</span>
+				)}
+			</div>
+			<p className="mt-1 text-xs text-[var(--muted)]">
+				Média Elo adversários ({opponentCount}/5):{" "}
+				{opponentAverage === null ? "—" : eloFormatter.format(opponentAverage)}
+			</p>
+		</div>
 	);
-	if (!pinnacle) {
-		return {
-			pinnacleFairProbability: null,
-			pinnacleFairOdd: null,
-			valueVsBest: null,
-		};
-	}
-
-	const fair = devigOdds(pinnacle.home, pinnacle.draw, pinnacle.away);
-	const probability = {
-		home: fair.fairHomeProb,
-		draw: fair.fairDrawProb,
-		away: fair.fairAwayProb,
-	}[outcome];
-	const bestOdd = fixture.bookmakers.reduce(
-		(best, bookmaker) => Math.max(best, bookmaker[outcome]),
-		0,
-	);
-	if (
-		!Number.isFinite(probability) ||
-		probability <= 0 ||
-		probability >= 1 ||
-		bestOdd <= 1
-	) {
-		return {
-			pinnacleFairProbability: null,
-			pinnacleFairOdd: null,
-			valueVsBest: null,
-		};
-	}
-
-	return {
-		pinnacleFairProbability: probability,
-		pinnacleFairOdd: 1 / probability,
-		valueVsBest: calculateExpectedValue(bestOdd, probability).expectedValue,
-	};
 }
 
 function isCacheSnapshot(value: unknown): value is CacheSnapshot {
@@ -144,24 +192,14 @@ export default function OddsFilter() {
 	const [selectedLeagues, setSelectedLeagues] = useState<OddsLeagueKey[]>(
 		ODDS_LEAGUES.map((league) => league.key),
 	);
-	const [outcome, setOutcome] = useState<Outcome>("home");
-	const [targetOdd, setTargetOdd] = useState("1.40");
-	const [tolerance, setTolerance] = useState("0.05");
+	const [startDate, setStartDate] = useState("");
+	const [endDate, setEndDate] = useState("");
 	const [resultLimit, setResultLimit] = useState("5");
-	const [criterion, setCriterion] = useState<Criterion>("best");
-	const [specificBookmaker, setSpecificBookmaker] = useState("");
 	const [loading, setLoading] = useState(true);
 	const [refreshing, setRefreshing] = useState(false);
 	const [pageError, setPageError] = useState("");
 	const [refreshMessage, setRefreshMessage] = useState("");
 	const [refreshError, setRefreshError] = useState("");
-	const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
-	const [realBookmaker, setRealBookmaker] = useState("Betano");
-	const [realOdd, setRealOdd] = useState("");
-	const [stake, setStake] = useState("");
-	const [addingBet, setAddingBet] = useState(false);
-	const [addMessage, setAddMessage] = useState("");
-	const [addError, setAddError] = useState("");
 	const [currentTime, setCurrentTime] = useState(0);
 
 	useEffect(() => {
@@ -197,27 +235,23 @@ export default function OddsFilter() {
 	}, []);
 
 	useEffect(() => {
+		const dateInitialization = window.setTimeout(() => {
+			const today = toDateInputValue(new Date());
+			setStartDate(today);
+			setEndDate(addDaysToDateInput(today, 7));
+		}, 0);
 		const interval = window.setInterval(() => setCurrentTime(Date.now()), 60_000);
-		return () => window.clearInterval(interval);
+		return () => {
+			window.clearTimeout(dateInitialization);
+			window.clearInterval(interval);
+		};
 	}, []);
 
-	const bookmakerOptions = useMemo(() => {
-		const names = new Set<string>();
-		for (const fixture of snapshot?.fixtures ?? []) {
-			if (!selectedLeagues.includes(fixture.leagueKey)) continue;
-			for (const bookmaker of fixture.bookmakers) names.add(bookmaker.name);
-		}
-		return [...names].sort((first, second) => first.localeCompare(second, "pt-PT"));
-	}, [selectedLeagues, snapshot]);
-
-	const numericTarget = Number(targetOdd);
-	const numericTolerance = Number(tolerance);
 	const numericLimit = Number(resultLimit);
 	const validFilters =
-		Number.isFinite(numericTarget) &&
-		numericTarget > 1 &&
-		Number.isFinite(numericTolerance) &&
-		numericTolerance >= 0 &&
+		Boolean(startDate) &&
+		Boolean(endDate) &&
+		startDate <= endDate &&
 		Number.isInteger(numericLimit) &&
 		numericLimit > 0 &&
 		numericLimit <= 50;
@@ -234,74 +268,41 @@ export default function OddsFilter() {
 				!selectedLeagues.includes(fixture.leagueKey) ||
 				!leagueCache?.fetchedAt ||
 				currentTime - new Date(leagueCache.fetchedAt).getTime() >= CACHE_TTL_MS ||
-				new Date(fixture.startsAt).getTime() <= currentTime
+				new Date(fixture.startsAt).getTime() <= currentTime ||
+				getLocalDate(fixture.startsAt) < startDate ||
+				getLocalDate(fixture.startsAt) > endDate
 			) {
 				continue;
 			}
-			const available = fixture.bookmakers.flatMap((bookmaker) => {
-				const price = bookmaker[outcome];
-				return Number.isFinite(price) && price > 1
-					? [{ price, name: bookmaker.name }]
-					: [];
-			});
-			let odd: number;
-			let bookmaker: string;
-
-			if (criterion === "best") {
-				const best = available.reduce<{ price: number; name: string } | null>(
-					(currentBest, entry) =>
-						!currentBest || entry.price > currentBest.price ? entry : currentBest,
-					null,
-				);
-				if (!best) continue;
-				odd = best.price;
-				bookmaker = best.name;
-			} else if (criterion === "average") {
-				if (available.length === 0) continue;
-				odd =
+			const markets = Object.fromEntries(OUTCOMES.map(({ value }) => {
+				const available = fixture.bookmakers.flatMap((bookmaker) => {
+					const price = bookmaker[value];
+					return Number.isFinite(price) && price > 1
+						? [{ price, name: bookmaker.name }]
+						: [];
+				});
+				if (available.length === 0) return [value, null];
+				const odd =
 					available.reduce((total, entry) => total + entry.price, 0) /
 					available.length;
-				bookmaker = `Média de ${available.length} casas: ${available
-					.map((entry) => entry.name)
-					.join(", ")}`;
-			} else {
-				const selected = available.find(
-					(entry) =>
-						entry.name.toLocaleLowerCase("pt-PT") ===
-						specificBookmaker.toLocaleLowerCase("pt-PT"),
-				);
-				if (!selected) continue;
-				odd = selected.price;
-				bookmaker = selected.name;
-			}
-
-			const distance = Math.abs(odd - numericTarget);
-			if (distance <= numericTolerance) {
-				matches.push({
-					fixture,
-					outcome,
+				return [value, {
 					odd,
-					bookmaker,
-					distance,
-					...getPinnacleComparison(fixture, outcome),
-				});
-			}
+					bookmaker: `Média de ${available.length} casas`,
+				}];
+			})) as Record<Outcome, MarketQuote | null>;
+			matches.push({ fixture, markets });
 		}
 
 		return matches
 			.sort(
 				(first, second) =>
-					first.distance - second.distance ||
 					first.fixture.startsAt.localeCompare(second.fixture.startsAt),
 			)
 			.slice(0, numericLimit);
 	}, [
-		criterion,
-		numericTarget,
-		numericTolerance,
+		startDate,
+		endDate,
 		numericLimit,
-		outcome,
-		specificBookmaker,
 		selectedLeagues,
 		snapshot,
 		validFilters,
@@ -344,12 +345,17 @@ export default function OddsFilter() {
 					typeof result.refreshedCount === "number"
 						? result.refreshedCount
 						: 0;
+				const historyRefreshedCount =
+					"historyRefreshedCount" in result &&
+					typeof result.historyRefreshedCount === "number"
+						? result.historyRefreshedCount
+						: 0;
 				if (errors.length > 0) {
 					setRefreshError(errors.join(" "));
 					if (response.ok) {
 						setRefreshMessage(
-							refreshedCount > 0
-								? "Algumas ligas foram atualizadas; outras falharam."
+							refreshedCount > 0 || historyRefreshedCount > 0
+								? "Alguns dados foram atualizados; outras fontes/ligas falharam. A confiança pode usar apenas o mercado."
 								: "Os dados em cache foram mantidos; a atualização falhou.",
 						);
 					}
@@ -357,13 +363,13 @@ export default function OddsFilter() {
 					setRefreshError(
 						await getErrorMessage(response, "Não foi possível atualizar as odds."),
 					);
-				} else if (refreshedCount === 0) {
+				} else if (refreshedCount === 0 && historyRefreshedCount === 0) {
 					setRefreshMessage(
-						"Os caches selecionados ainda estão dentro dos 30 minutos; não foi feito novo pedido à API.",
+						"Os caches selecionados ainda estão atualizados; não foi feito novo pedido às APIs.",
 					);
 				} else {
 					setRefreshMessage(
-						`${refreshedCount} ${refreshedCount === 1 ? "liga atualizada" : "ligas atualizadas"}. As odds ficam guardadas durante 30 minutos.`,
+						`${refreshedCount} ${refreshedCount === 1 ? "liga de odds atualizada" : "ligas de odds atualizadas"} e ${historyRefreshedCount} ${historyRefreshedCount === 1 ? "histórico" : "históricos"} de resultados atualizados.`,
 					);
 				}
 			} else if (!response.ok) {
@@ -381,52 +387,6 @@ export default function OddsFilter() {
 			);
 		} finally {
 			setRefreshing(false);
-		}
-	}
-
-	function startAddingBet(candidate: Candidate) {
-		setSelectedCandidate(candidate);
-		setRealOdd(candidate.odd.toFixed(2));
-		setRealBookmaker("Betano");
-		setStake("");
-		setAddMessage("");
-		setAddError("");
-	}
-
-	async function handleAddBet(event: FormEvent<HTMLFormElement>) {
-		event.preventDefault();
-		if (!selectedCandidate) return;
-		setAddingBet(true);
-		setAddError("");
-		setAddMessage("");
-		try {
-			const response = await fetch("/api/bankroll/from-odds", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					fixtureId: selectedCandidate.fixture.id,
-					leagueKey: selectedCandidate.fixture.leagueKey,
-					outcome: selectedCandidate.outcome,
-					bookmaker: realBookmaker,
-					odd: Number(realOdd),
-					stake: Number(stake),
-				}),
-			});
-			if (!response.ok) {
-				throw new Error(
-					await getErrorMessage(response, "Não foi possível adicionar a aposta."),
-				);
-			}
-			setSelectedCandidate(null);
-			setAddMessage("Aposta pendente adicionada ao registo.");
-		} catch (error) {
-			setAddError(
-				error instanceof Error
-					? error.message
-					: "Ocorreu um erro ao adicionar a aposta.",
-			);
-		} finally {
-			setAddingBet(false);
 		}
 	}
 
@@ -471,7 +431,7 @@ export default function OddsFilter() {
 								Filtro de Odds
 							</h1>
 							<p className="mt-1 text-sm text-emerald-50/70">
-								Encontre jogos 1X2 perto da odd que procura.
+								Encontre jogos 1X2 por data e compare as odds de cada resultado.
 							</p>
 						</div>
 					</div>
@@ -498,7 +458,7 @@ export default function OddsFilter() {
 						<div>
 							<h2 className="text-lg font-semibold">Critérios de pesquisa</h2>
 							<p className="mt-1 text-sm text-[var(--muted)]">
-								Alterar filtros não consulta a API; os resultados são calculados no browser a partir do cache.
+									Alterar filtros não consulta a API. A confiança combina o mercado com os últimos 10 jogos disponíveis de cada equipa nas competições cobertas, ponderados pelo torneio atual; sem 10 jogos por equipa, fica só pelo mercado. Não garante greens nem inclui lesões ou alinhamentos.
 							</p>
 						</div>
 						<button
@@ -507,30 +467,27 @@ export default function OddsFilter() {
 							disabled={refreshing || loading}
 							className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-md bg-emerald-500 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-600 disabled:cursor-wait disabled:opacity-60"
 						>
-							{refreshing ? "A atualizar..." : "Atualizar odds selecionadas"}
+							{refreshing ? "A atualizar..." : "Atualizar odds e confiança"}
 						</button>
 					</div>
 
-					<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+					<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 						<label className="grid gap-1.5 text-sm font-medium">
-							Odd alvo
+							Data inicial
 							<input
-								type="number"
-								min="1.01"
-								step="0.01"
-								value={targetOdd}
-								onChange={(event) => setTargetOdd(event.target.value)}
+								type="date"
+								value={startDate}
+								onChange={(event) => setStartDate(event.target.value)}
 								className="h-10 rounded-md border border-[var(--line-strong)] px-3 font-normal"
 							/>
 						</label>
 						<label className="grid gap-1.5 text-sm font-medium">
-							Tolerância (±)
+							Data final
 							<input
-								type="number"
-								min="0"
-								step="0.01"
-								value={tolerance}
-								onChange={(event) => setTolerance(event.target.value)}
+								type="date"
+								min={startDate}
+								value={endDate}
+								onChange={(event) => setEndDate(event.target.value)}
 								className="h-10 rounded-md border border-[var(--line-strong)] px-3 font-normal"
 							/>
 						</label>
@@ -546,61 +503,12 @@ export default function OddsFilter() {
 								className="h-10 rounded-md border border-[var(--line-strong)] px-3 font-normal"
 							/>
 						</label>
-						<label className="grid gap-1.5 text-sm font-medium">
-							Resultado 1X2
-							<select
-								value={outcome}
-								onChange={(event) => setOutcome(event.target.value as Outcome)}
-								className="h-10 rounded-md border border-[var(--line-strong)] bg-white px-3 font-normal"
-							>
-								{OUTCOMES.map((item) => (
-									<option key={item.value} value={item.value}>{item.label}</option>
-								))}
-							</select>
-						</label>
 					</div>
+					<p className="mt-3 text-xs text-[var(--muted)]">
+						As odds apresentadas são a média das casas disponíveis na API.
+					</p>
 
-					<div className="mt-4 grid gap-4 lg:grid-cols-2">
-						<fieldset className="grid gap-2">
-							<legend className="mb-1 text-sm font-medium">Critério de odd</legend>
-							<div className="flex flex-wrap gap-2">
-								{[
-									{ value: "best", label: "Melhor odd" },
-									{ value: "average", label: "Média das casas" },
-									{ value: "bookmaker", label: "Casa específica" },
-								].map((item) => (
-									<label
-										key={item.value}
-										className="flex cursor-pointer items-center gap-2 rounded-md border border-[var(--line)] px-3 py-2 text-sm"
-									>
-										<input
-											type="radio"
-											name="odds-criterion"
-											value={item.value}
-											checked={criterion === item.value}
-											onChange={() => setCriterion(item.value as Criterion)}
-										/>
-										{item.label}
-									</label>
-								))}
-							</div>
-							{criterion === "bookmaker" && (
-								<label className="grid max-w-md gap-1.5 text-sm font-medium">
-									Casa de apostas
-									<select
-										value={specificBookmaker}
-										onChange={(event) => setSpecificBookmaker(event.target.value)}
-										className="h-10 rounded-md border border-[var(--line-strong)] bg-white px-3 font-normal"
-									>
-										<option value="">Escolha uma casa</option>
-										{bookmakerOptions.map((name) => (
-											<option key={name} value={name}>{name}</option>
-										))}
-									</select>
-								</label>
-							)}
-						</fieldset>
-
+					<div className="mt-4">
 						<fieldset className="grid gap-2">
 							<legend className="mb-1 text-sm font-medium">
 								Ligas ({selectedLeagues.length}/{ODDS_LEAGUES.length})
@@ -637,11 +545,16 @@ export default function OddsFilter() {
 													const cached = snapshot?.leagues.find(
 														(item) => item.key === league.key,
 													);
-													if (!cached?.fetchedAt) return "· sem cache";
+													if (!cached?.fetchedAt) {
+														return `· sem cache · ${cached?.historyMatchCount ?? 0} resultados`;
+													}
 													const isFresh =
 														currentTime - new Date(cached.fetchedAt).getTime() <
 														CACHE_TTL_MS;
-													return `· ${cached.eventCount} jogos${isFresh ? "" : " · cache expirado"}`;
+													const historyInfo = cached.historyMatchCount
+														? ` · ${cached.historyMatchCount} resultados (${cached.historySource})`
+														: " · sem resultados";
+													return `· ${cached.eventCount} jogos${isFresh ? "" : " · cache expirado"}${historyInfo}`;
 												})()}
 											</span>
 										</span>
@@ -653,7 +566,7 @@ export default function OddsFilter() {
 
 					{!validFilters && (
 						<p className="mt-4 text-sm text-rose-700" role="alert">
-							Indique uma odd alvo superior a 1, tolerância não negativa e um número de jogos entre 1 e 50.
+							Indique um intervalo de datas válido e um número de jogos entre 1 e 50.
 						</p>
 					)}
 					{pageError && <p className="mt-4 text-sm text-rose-700" role="alert">{pageError}</p>}
@@ -672,7 +585,7 @@ export default function OddsFilter() {
 							<p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--accent-strong)]">
 								Mercado h2h / 1X2
 							</p>
-							<h2 className="mt-1 text-xl font-semibold">Jogos mais próximos da odd alvo</h2>
+							<h2 className="mt-1 text-xl font-semibold">Jogos no período selecionado</h2>
 						</div>
 						<p className="text-sm text-[var(--muted)]">
 							{candidates.length} {candidates.length === 1 ? "jogo encontrado" : "jogos encontrados"}
@@ -691,7 +604,7 @@ export default function OddsFilter() {
 								? "Não há cache recente para as ligas selecionadas. Clique em “Atualizar odds selecionadas” para carregar dados atualizados."
 								: !hasFreshSelectedEvents
 											? "A API não devolveu jogos nas ligas com cache recente. Pode atualizar novamente quando o cache de 30 minutos expirar."
-											: "Não há jogos futuros dentro destes critérios. Ajuste os filtros ou atualize as ligas selecionadas."}
+											: "Não há jogos futuros neste período. Ajuste as datas ou atualize as ligas selecionadas."}
 						</div>
 					) : (
 						<div className="grid gap-4">
@@ -701,134 +614,80 @@ export default function OddsFilter() {
 									className="match-card rounded-xl border border-[var(--line)] bg-white p-5 shadow-sm"
 								>
 									<div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-										<div className="min-w-0">
+										<div className="min-w-0 flex-1">
 											<p className="text-xs font-semibold uppercase tracking-[0.1em] text-[var(--accent-strong)]">
 												{candidate.fixture.league}
 											</p>
-											<h3 className="mt-2 text-lg font-semibold">
-												{candidate.fixture.homeTeam} <span className="text-[var(--muted)]">vs</span> {candidate.fixture.awayTeam}
-											</h3>
-											<p className="mt-1 text-sm text-[var(--muted)]">
+											<div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-3">
+												<TeamRecentStats
+													name={candidate.fixture.homeTeam}
+													elo={candidate.fixture.confidence?.homeElo}
+													form={candidate.fixture.confidence?.homeForm ?? []}
+													opponentAverage={
+														candidate.fixture.confidence?.homeOpponentEloAverage ?? null
+													}
+													opponentCount={
+														candidate.fixture.confidence?.homeOpponentEloCount ?? 0
+													}
+												/>
+												<span className="pt-5 text-sm text-[var(--muted)]">vs</span>
+												<TeamRecentStats
+													name={candidate.fixture.awayTeam}
+													elo={candidate.fixture.confidence?.awayElo}
+													form={candidate.fixture.confidence?.awayForm ?? []}
+													opponentAverage={
+														candidate.fixture.confidence?.awayOpponentEloAverage ?? null
+													}
+													opponentCount={
+														candidate.fixture.confidence?.awayOpponentEloCount ?? 0
+													}
+													alignRight
+												/>
+											</div>
+											<p className="mt-2 text-sm text-[var(--muted)]">
 												{dateFormatter.format(new Date(candidate.fixture.startsAt))}
 											</p>
 										</div>
-										<div className="flex flex-wrap items-center gap-4 sm:justify-end">
-											<div>
-												<p className="text-xs text-[var(--muted)]">Odd {OUTCOMES.find((item) => item.value === outcome)?.label}</p>
-												<p className="font-mono text-2xl font-semibold tabular-nums">
-													{oddFormatter.format(candidate.odd)}
-												</p>
-											</div>
-											<div>
-												<p className="text-xs text-[var(--muted)]">Casa/API</p>
-												<p className="max-w-48 text-sm font-medium">{candidate.bookmaker}</p>
-											</div>
-											<div>
-												<p className="text-xs text-[var(--muted)]">Distância</p>
-												<p className="font-mono text-sm font-medium">
-													±{oddFormatter.format(candidate.distance)}
-												</p>
-											</div>
-											<div>
-												<p className="text-xs text-[var(--muted)]">Pinnacle justo</p>
-												<p className="font-mono text-sm font-medium">
-													{candidate.pinnacleFairProbability === null ||
-													candidate.pinnacleFairOdd === null
-														? "—"
-														: `${(candidate.pinnacleFairProbability * 100).toLocaleString("pt-PT", { maximumFractionDigits: 2 })}% · ${oddFormatter.format(candidate.pinnacleFairOdd)}`}
-												</p>
-											</div>
-											<div>
-												<p className="text-xs text-[var(--muted)]">EV vs melhor odd</p>
-												<p
-													className={`font-mono text-sm font-semibold ${
-														candidate.valueVsBest === null
-															? "text-[var(--muted)]"
-															: candidate.valueVsBest > 0
-																? "text-[var(--accent-strong)]"
-																: "text-rose-700"
-													}`}
-												>
-													{candidate.valueVsBest === null
-														? "—"
-														: `${candidate.valueVsBest > 0 ? "+" : ""}${(candidate.valueVsBest * 100).toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`}
-												</p>
-											</div>
-											<button
-												type="button"
-												onClick={() => startAddingBet(candidate)}
-												className="inline-flex h-10 items-center justify-center rounded-md bg-[var(--accent)] px-3 text-sm font-semibold text-[#10251a] transition-colors hover:bg-emerald-400"
-											>
-												Adicionar à banca
-											</button>
-										</div>
 									</div>
-									{selectedCandidate?.fixture.id === candidate.fixture.id && (
-										<form
-											onSubmit={handleAddBet}
-											className="mt-5 grid gap-3 border-t border-[var(--line)] pt-4 sm:grid-cols-4 sm:items-end"
-										>
-											<p className="text-sm text-[var(--muted)] sm:col-span-4">
-												Seleção: {OUTCOMES.find((item) => item.value === selectedCandidate.outcome)?.label} · odd de referência {oddFormatter.format(selectedCandidate.odd)}
-											</p>
-											<label className="grid gap-1 text-sm font-medium">
-												Casa portuguesa
-												<input
-													required
-													maxLength={100}
-													value={realBookmaker}
-													onChange={(event) => setRealBookmaker(event.target.value)}
-													className="h-10 rounded-md border border-[var(--line-strong)] px-3 font-normal"
-												/>
-											</label>
-											<label className="grid gap-1 text-sm font-medium">
-												Odd real
-												<input
-													required
-													type="number"
-													min="1.01"
-													step="0.01"
-													value={realOdd}
-													onChange={(event) => setRealOdd(event.target.value)}
-													className="h-10 rounded-md border border-[var(--line-strong)] px-3 font-normal"
-												/>
-											</label>
-											<label className="grid gap-1 text-sm font-medium">
-												Stake (€)
-												<input
-													required
-													type="number"
-													min="0.01"
-													step="0.01"
-													value={stake}
-													onChange={(event) => setStake(event.target.value)}
-													className="h-10 rounded-md border border-[var(--line-strong)] px-3 font-normal"
-												/>
-											</label>
-											<div className="flex gap-2">
-												<button
-													type="submit"
-													disabled={addingBet}
-													className="inline-flex h-10 flex-1 items-center justify-center rounded-md bg-emerald-500 px-3 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-60"
+									<div className="mt-5 grid gap-3 border-t border-[var(--line)] pt-4 sm:grid-cols-3">
+										{OUTCOMES.map((item) => {
+											const quote = candidate.markets[item.value];
+											const probability =
+												candidate.fixture.confidence?.probabilities[item.value];
+											return (
+												<div
+													key={item.value}
+													className="rounded-lg border border-[var(--line)] p-3"
 												>
-													{addingBet ? "A guardar..." : "Guardar pendente"}
-												</button>
-												<button
-													type="button"
-													onClick={() => setSelectedCandidate(null)}
-													className="inline-flex h-10 items-center justify-center rounded-md border border-[var(--line)] px-3 text-sm font-medium hover:bg-[var(--surface-muted)]"
-												>
-													Cancelar
-												</button>
-											</div>
-											{addError && <p className="text-sm text-rose-700 sm:col-span-4" role="alert">{addError}</p>}
-										</form>
-									)}
+													<p className="text-xs text-[var(--muted)]">{item.label}</p>
+													<p className="mt-1 font-mono text-xl font-semibold tabular-nums">
+														{quote ? oddFormatter.format(quote.odd) : "—"}
+													</p>
+													<p className="text-xs text-[var(--muted)]">
+														Probabilidade: {probability === undefined
+															? "—"
+															: percentageFormatter.format(probability)}
+													</p>
+													<p className="mt-1 text-xs text-[var(--muted)]">
+														{quote?.bookmaker ?? "Sem odds disponíveis"}
+													</p>
+												</div>
+											);
+										})}
+									</div>
+									<p className="mt-3 text-xs text-[var(--muted)]">
+										{candidate.fixture.confidence?.source === "hybrid"
+											? `Probabilidades: mercado + Elo/forma · ${candidate.fixture.confidence.historySource ?? "resultados"}`
+											: candidate.fixture.confidence?.source === "elo"
+												? "Probabilidades: mercado + Elo atual"
+												: candidate.fixture.confidence
+													? "Probabilidades: mercado"
+													: "Probabilidades estimadas indisponíveis"}
+									</p>
 								</article>
 							))}
 						</div>
 					)}
-					{addMessage && <p className="text-sm text-[var(--accent-strong)]" role="status">{addMessage}</p>}
 				</section>
 			</main>
 		</div>

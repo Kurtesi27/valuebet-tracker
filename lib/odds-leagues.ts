@@ -7,6 +7,7 @@ export const ODDS_LEAGUES = [
 	{ key: "soccer_portugal_primeira_liga", name: "Primeira Liga (Portugal)" },
 	{ key: "soccer_netherlands_eredivisie", name: "Eredivisie (Países Baixos)" },
 	{ key: "soccer_belgium_first_div", name: "First Division A (Bélgica)" },
+	{ key: "soccer_efl_champ", name: "Championship (Inglaterra)" },
 	{ key: "soccer_sweden_allsvenskan", name: "Allsvenskan (Suécia)" },
 	{ key: "soccer_norway_eliteserien", name: "Eliteserien (Noruega)" },
 	{ key: "soccer_turkey_super_league", name: "Süper Lig (Turquia)" },

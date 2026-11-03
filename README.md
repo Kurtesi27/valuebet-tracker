@@ -17,20 +17,43 @@ The app loads football fixtures and bookmaker odds from The Odds API and provide
 
 1. A server-side API route fetches selected leagues and stores responses in a PostgreSQL cache for 30 minutes.
 2. The `/odds` page filters cached `h2h` markets in the browser, without making API requests for each filter change.
-3. Optional Pinnacle prices are de-vigged to estimate fair probabilities and expected value.
-4. The dashboard and bankroll tracker present existing match data and recorded bets.
+3. The `/odds` page estimates the selected outcome's probability from de-vigged
+   market odds, current Elo ratings, and recent results when available.
+4. A daily server-side API-Football job stores finished results and Elo snapshots
+   in separate tables, leaving existing bet records untouched.
+5. The dashboard and bankroll tracker present existing match data and recorded bets.
 
 Comparing raw odds alone can be misleading: bookmaker prices include a margin, and prices from different markets or timestamps are not directly comparable. Estimates depend on data freshness and market comparability and are not guarantees of profit.
 
 The application does not scrape bookmaker websites or use headless browsers.
 
+## Auditing team-name matches
+
+To compare bookmaker names in the local odds cache with Elo team names without
+calling any provider or changing the database, run this from PowerShell:
+
+```powershell
+node --env-file=.env --import tsx scripts/report-team-name-matches.ts |
+  Set-Content -Encoding utf8 "$env:TEMP\team-name-report.csv"
+Invoke-Item "$env:TEMP\team-name-report.csv"
+```
+
+The CSV marks Elo resolutions as `associado` and includes the raw names found
+in cached match history. Unresolved rows include candidate Elo names for manual
+review. Candidate suggestions are not applied automatically. The report only
+contains teams already present in the local odds cache, match-history cache,
+and Elo database.
+
 ## Architecture & Tech Stack
 
 - **Frontend:** Next.js App Router and TypeScript for the dashboard, with modular CSS and shared global theme tokens.
 - **Odds provider:** The Odds API, called only from server-side routes.
+- **Results provider:** API-Football v3, called by an authenticated server-side
+  daily job.
 - **Data layer:** Prisma ORM with PostgreSQL, storing normalized fixture data, bankroll entries, and API response cache.
-- **Analysis layer:** TypeScript calculations for implied probabilities, vig removal, fair odds, and expected value.
-- **Data flow:** The Odds API → PostgreSQL cache → local filtering → display.
+- **Analysis layer:** TypeScript calculations for market probabilities, seeded
+  Elo ratings, and an Elo-based adjustment from recent results.
+- **Data flow:** Odds and results APIs → PostgreSQL cache → local filtering → display.
 
 ## Odds cache and value estimates
 
@@ -39,6 +62,65 @@ club competitions, plus the Turkish Super Lig. Each selected league's
 response is stored in PostgreSQL for 30 minutes. Filter changes use the data
 already loaded by the browser; explicit refreshes only request leagues whose
 cache has expired.
+
+### Estimated match confidence
+
+The confidence field is an estimate for the selected 1X2 outcome, not a
+guarantee or a promise of a winning record. It starts with the average
+bookmaker market probabilities after proportional margin removal. Current Elo
+ratings can adjust that market baseline by up to 35%; when each team has ten
+available prior results, the model also blends in recent form and opponent
+context. The existing result providers remain cached as a fallback. API-Football
+results are included after the daily Elo job processes them.
+
+Results are requested server-side from football-data.org when its key and
+competition coverage are available, with TheSportsDB as a fallback for
+supported competitions. Belgium, Sweden, Norway, and the English Championship
+are archived from API-Football's daily fixture-by-date results by the Elo cron;
+these histories accumulate across runs and do not rely on TheSportsDB league IDs.
+The free
+football-data.org key currently has coverage for some competitions only; cup
+history availability is especially limited (the English EFL Cup is currently
+supported where the configured key allows it). Both
+sources are cached in the existing PostgreSQL API-cache table. A missing result history,
+an unsupported competition, or a provider error uses the current Elo ratings
+when available, otherwise falling back to the market-only estimate. The first
+version does not include injuries, lineups, or other
+unavailable match context; its accuracy must be assessed against real outcomes.
+
+### Elo ratings and API-Football results
+
+The separate `EloTeam` and `EloMatch` Prisma models store team ratings and
+processed results without changing the existing `Team`, `Match`, odds, or bet
+records. The initial ratings come from `elo_inicial.csv`; `import:elo` supports
+a no-write simulation and an idempotent import that preserves existing Elo
+ratings. The CSV ratings are dated 2026-11-03; fixtures before each team's
+snapshot date are ignored. `lib/math/calcElo.ts` calculates rating changes
+using a 45-point home advantage, competition weights, and goal-margin
+multipliers. The authenticated
+`/api/cron/elo-update` route fetches finished API-Football fixtures, processes
+each fixture ID once, replays results chronologically to account for late score
+updates, and records before/after ratings transactionally.
+
+`EloMatch` is retained as the continuous, non-destructive match history. Odds
+confidence loads only the latest ten played matches per team from `EloMatch`,
+excluding future or unprocessed matches, rather than loading the full table. For a team-specific
+query, `getRecentTeamEloMatches(teamId, limit)` in
+`lib/services/eloMatchHistory.ts` returns the requested number of non-future
+matches in chronological played-date order, with goals, result, opponent, and
+before/after Elo values.
+
+Names from bookmaker odds and match-result providers are reconciled through
+accent/punctuation normalization and explicit team aliases. Elo is only shown
+when a name resolves to one imported team; teams absent from the initial ratings
+remain without an Elo value rather than receiving a guessed match.
+
+The Vercel configuration schedules the Elo cron at 03:00 UTC. This is 03:00 in
+Lisbon during winter and 04:00 during daylight-saving time; the route accepts
+both local hours. A database ledger prevents duplicate daily runs. Vercel Hobby
+scheduling is approximate (up to 59 minutes late), so it cannot guarantee
+execution at exactly 03:00. Set `API_FOOTBALL_KEY` and `CRON_SECRET` in the
+server environment. API-Football calls are never made by the browser.
 
 ### Fair probability and expected value
 
@@ -80,6 +162,7 @@ A positive value indicates theoretical positive expected value under that probab
 - [x] Prisma schema for fixtures and odds data
 - [x] De-vigging and fair-probability calculations
 - [x] Dashboard tables for reviewing fixtures and market data
+- [x] Separate Elo tables, initial ratings, and daily API-Football result processing
 
 ### Upcoming
 
@@ -115,7 +198,10 @@ A positive value indicates theoretical positive expected value under that probab
    Copy-Item .env.example .env
    ```
 
-3. **Configure the database connection** in `.env`. Set `DATABASE_URL` to a PostgreSQL connection URL matching the provider configured in `prisma/schema.prisma`. For the Odds API filter, also set `ODDS_API_KEY` to your The Odds API key. Keep this key in server environment variables; never expose it in client-side code.
+3. **Configure environment variables** in `.env`: set `DATABASE_URL`,
+   `ODDS_API_KEY`, `API_FOOTBALL_KEY`, and `CRON_SECRET`. The
+   `FOOTBALL_DATA_API_KEY` is optional. Keep all API keys and the cron secret
+   server-side; never expose them in client-side code.
 
 4. **Apply the Prisma schema and generate the client:**
 
@@ -124,7 +210,17 @@ A positive value indicates theoretical positive expected value under that probab
    npx prisma generate
    ```
 
-5. **Start the Next.js development server:**
+5. **Review and import the initial Elo ratings:**
+
+   ```powershell
+   npm run import:elo
+   npm run import:elo -- --apply
+   ```
+
+   The first command only validates and simulates the CSV import. The second
+   creates missing Elo teams and does not overwrite existing ratings.
+
+6. **Start the Next.js development server:**
 
    ```bash
    npm run dev
@@ -132,37 +228,55 @@ A positive value indicates theoretical positive expected value under that probab
 
    Open the local URL printed by Next.js in your browser.
 
+7. **Run targeted checks:**
+
+   ```bash
+   npm run test:elo
+   npm run test:api-football
+   npm run test:match-confidence
+   ```
+
+   To test the live ingestion locally, start `npm run dev` and call
+   `/api/cron/elo-update` with `Authorization: Bearer <CRON_SECRET>`. In
+   development, the time window is not enforced; the request does call
+   API-Football and may use API quota.
+
 ### Odds filter
 
 The `/odds` page searches the `h2h` (1X2) market across the configured European
-leagues and UEFA club competitions. Select leagues and use **Atualizar odds selecionadas** to
-load their prices. Each league is cached in PostgreSQL for 30 minutes; another
+leagues and UEFA club competitions. Select leagues and use **Atualizar odds e confiança**
+to load their prices. Each league is cached in PostgreSQL for 30 minutes; another
 refresh during that period reads the cache instead of spending more API
-credits. Changing the target odd, tolerance, result, bookmaker criterion, or
-league selection filters the already-loaded data without calling The Odds API.
+credits. Filter fixtures by date, league, and result count. Each card displays
+the average odds across available bookmakers and estimated probabilities for
+home win, draw, and away win. Changing filters only filters already-loaded data
+and does not call The Odds API.
 Updating a league that has no fresh cache uses one API request/credit for that
 league, so select only the leagues you need to conserve the free monthly quota.
-When Pinnacle offers a complete 1X2 market, the page also removes its margin by
-normalizing the inverse odds, shows the resulting fair probability/odd, and
-estimates EV against the best available price as `(fair probability × best odd) - 1`.
-This is an estimate, not a guarantee of profit.
+The explicit refresh button refreshes stale result histories needed for the
+selected competitions; both odds and results use their own 30-minute cache.
+The confidence estimate combines the no-margin market probability with current
+Elo ratings and, when available, the last ten results per team. The
+football-data.org key is optional and must be kept server-side.
 
 To try it locally:
 
-1. Copy `.env.example` to `.env` and set `DATABASE_URL` and `ODDS_API_KEY`.
+1. Copy `.env.example` to `.env` and set `DATABASE_URL`, `ODDS_API_KEY`,
+   `API_FOOTBALL_KEY`, and `CRON_SECRET`. `FOOTBALL_DATA_API_KEY` is optional.
 2. Run `npx prisma db push` and `npx prisma generate` after pulling schema
-   changes.
+   changes, then run `npm run import:elo -- --apply` once after reviewing the
+   dry-run with `npm run import:elo`.
 3. Run `npm run dev`, open `/odds`, select one or more leagues, then click
-   **Atualizar odds selecionadas**.
-4. Adjust the filters locally. To add a result, enter the Portuguese bookmaker,
-   actual decimal odd, and stake; it is saved as a pending bet and appears in
-   `/bankroll`.
+   **Atualizar odds e confiança**.
+4. Adjust the date, league, and result-count filters locally.
 
-On Vercel, configure `DATABASE_URL` and `ODDS_API_KEY` in the project's
-Environment Variables for every environment where the app runs. Apply
-`npx prisma db push` against that database before using the new page. This
-feature calls The Odds API only from a server route; it does not use scraping or
-headless browsers.
+On Vercel, configure `DATABASE_URL`, `ODDS_API_KEY`, `API_FOOTBALL_KEY`, and
+`CRON_SECRET` in the project's Environment Variables. `FOOTBALL_DATA_API_KEY`
+is optional. Apply `npx prisma db push` to the intended database and run the
+initial Elo import once before relying on the cron. The daily cron is enabled
+by `vercel.json`; Vercel supplies the `CRON_SECRET` authorization header when
+that variable is configured. API calls are made only from server routes; the
+app does not use scraping or headless browsers.
 
 ### Bankroll tracker
 

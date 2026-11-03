@@ -4,7 +4,10 @@ import {
 	isValidOddsLeague,
 	refreshOddsCache,
 } from "@/lib/services/oddsApiCache";
+import { refreshMatchHistoryCache } from "@/lib/services/matchHistoryCache";
 import { ODDS_LEAGUES } from "@/lib/odds-leagues";
+
+export const maxDuration = 60;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -49,10 +52,24 @@ export async function POST(request: Request) {
 
 	const leagueKeys = [...new Set(body.leagues)];
 	try {
-		const result = await refreshOddsCache(leagueKeys);
+		const oddsResult = await refreshOddsCache(leagueKeys);
+		const historyResult = await refreshMatchHistoryCache(leagueKeys);
+		const errors = [...oddsResult.errors, ...historyResult.errors];
 		const status =
-			result.errors.length > 0 && result.refreshedCount === 0 ? 502 : 200;
-		return NextResponse.json(result, { status });
+			errors.length > 0 &&
+			oddsResult.refreshedCount === 0 &&
+			historyResult.refreshedCount === 0
+				? 502
+				: 200;
+		return NextResponse.json(
+			{
+				snapshot: await getCachedOdds(),
+				errors,
+				refreshedCount: oddsResult.refreshedCount,
+				historyRefreshedCount: historyResult.refreshedCount,
+			},
+			{ status },
+		);
 	} catch (error) {
 		console.error("[ODDS] Falha ao atualizar cache:", error);
 		return NextResponse.json(

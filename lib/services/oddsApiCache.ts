@@ -2,6 +2,15 @@ import axios from "axios";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
+	estimateMatchConfidence,
+	type MatchConfidence,
+	type HistoricalMatch,
+	type MatchHistorySource,
+} from "@/lib/math/matchConfidence";
+import { normalizeTeamName } from "@/lib/math/teamIdentity";
+import { getCachedMatchHistory } from "@/lib/services/matchHistoryCache";
+import { getRecentEloHistoryForTeams } from "@/lib/services/eloMatchHistory";
+import {
 	getOddsLeagueName,
 	isOddsLeagueKey,
 	ODDS_LEAGUES,
@@ -25,6 +34,9 @@ export type CachedOddsFixture = {
 	startsAt: string;
 	homeTeam: string;
 	awayTeam: string;
+	confidence: (MatchConfidence & {
+		historySource: string | null;
+	}) | null;
 	bookmakers: CachedBookmakerOdds[];
 };
 
@@ -35,6 +47,9 @@ export type OddsCacheSnapshot = {
 		name: string;
 		fetchedAt: string | null;
 		eventCount: number;
+		historyFetchedAt: string | null;
+		historyMatchCount: number;
+		historySource: MatchHistorySource | null;
 	}[];
 };
 
@@ -129,6 +144,7 @@ function parseEvents(leagueKey: OddsLeagueKey, value: unknown): CachedOddsFixtur
 				startsAt: event.commence_time,
 				homeTeam,
 				awayTeam,
+				confidence: null,
 				bookmakers,
 			},
 		];
@@ -166,14 +182,121 @@ function describeApiError(error: unknown): string {
 }
 
 async function loadSnapshot(): Promise<OddsCacheSnapshot> {
-	const cachedRows = await prisma.oddsApiCache.findMany();
+	const now = new Date();
+	const [cachedRows, eloTeams, histories] = await Promise.all([
+		prisma.oddsApiCache.findMany(),
+		prisma.eloTeam.findMany({
+			select: { id: true, teamName: true, elo: true },
+		}),
+		getCachedMatchHistory(),
+	]);
+	const teamIdsByName = new Map<string, string | null>();
+	for (const team of eloTeams) {
+		const normalizedName = normalizeTeamName(team.teamName);
+		teamIdsByName.set(
+			normalizedName,
+			teamIdsByName.has(normalizedName) ? null : team.id,
+		);
+	}
+	const cachedTeamNames = cachedRows.flatMap((row) =>
+		isOddsLeagueKey(row.sportKey)
+			? parseEvents(row.sportKey, row.events).flatMap((fixture) => [
+					fixture.homeTeam,
+					fixture.awayTeam,
+				])
+			: [],
+	);
+	const requiredTeamNames = new Set(
+		cachedTeamNames
+			.map((name) => normalizeTeamName(name))
+			.filter(
+				(name) =>
+					teamIdsByName.has(name) && teamIdsByName.get(name) !== null,
+			),
+	);
+	const eloTeamIds = [...requiredTeamNames].flatMap((name) => {
+		const teamId = teamIdsByName.get(name);
+		return teamId ? [teamId] : [];
+	});
+	const eloMatches = await getRecentEloHistoryForTeams(eloTeamIds, 10, now);
 	const rowsByLeague = new Map(cachedRows.map((row) => [row.sportKey, row]));
+	const historyById = new Map<string, HistoricalMatch>();
+	const knownMatchKeys = new Set<string>();
+	const getMatchKey = (match: HistoricalMatch) =>
+		[
+			normalizeTeamName(match.homeTeam),
+			normalizeTeamName(match.awayTeam),
+			match.startsAt.slice(0, 10),
+			match.homeGoals,
+			match.awayGoals,
+		].join(":");
+	for (const historicalMatch of eloMatches) {
+		historyById.set(historicalMatch.id, historicalMatch);
+		knownMatchKeys.add(getMatchKey(historicalMatch));
+	}
+	for (const leagueHistory of histories.values()) {
+		for (const match of leagueHistory.matches) {
+			const matchKey = getMatchKey(match);
+			if (knownMatchKeys.has(matchKey)) continue;
+			knownMatchKeys.add(matchKey);
+			historyById.set(match.id, match);
+		}
+	}
+	const allHistory = [...historyById.values()];
+	const teamRatings = new Map<string, number>();
+	const ambiguousTeamNames = new Set<string>();
+	for (const team of eloTeams) {
+		const normalizedName = normalizeTeamName(team.teamName);
+		if (teamRatings.has(normalizedName)) ambiguousTeamNames.add(normalizedName);
+		else teamRatings.set(normalizedName, team.elo);
+	}
+	for (const name of ambiguousTeamNames) teamRatings.delete(name);
 	const fixtures: CachedOddsFixture[] = [];
 
 	for (const league of ODDS_LEAGUES) {
 		const row = rowsByLeague.get(league.key);
 		if (!row) continue;
-		fixtures.push(...parseEvents(league.key, row.events));
+		fixtures.push(
+			...parseEvents(league.key, row.events).map((fixture) => {
+				const totalOdds = fixture.bookmakers.reduce(
+					(total, bookmaker) => ({
+						home: total.home + bookmaker.home,
+						draw: total.draw + bookmaker.draw,
+						away: total.away + bookmaker.away,
+					}),
+					{ home: 0, draw: 0, away: 0 },
+				);
+				const bookmakerCount = fixture.bookmakers.length;
+				const confidence = bookmakerCount
+					? estimateMatchConfidence({
+							homeTeam: fixture.homeTeam,
+							awayTeam: fixture.awayTeam,
+							startsAt: fixture.startsAt,
+							competitionKey: fixture.leagueKey,
+							odds: {
+								home: totalOdds.home / bookmakerCount,
+								draw: totalOdds.draw / bookmakerCount,
+								away: totalOdds.away / bookmakerCount,
+							},
+							history: allHistory,
+							teamRatings,
+						})
+					: null;
+
+				return {
+					...fixture,
+					confidence: confidence
+						? {
+								...confidence,
+								historySource:
+									confidence.historySources.length > 0
+										? confidence.historySources.join(" + ")
+										: null,
+							}
+						: null,
+				};
+			}),
+		);
 	}
 	fixtures.sort((first, second) => first.startsAt.localeCompare(second.startsAt));
 
@@ -181,10 +304,14 @@ async function loadSnapshot(): Promise<OddsCacheSnapshot> {
 		fixtures,
 		leagues: ODDS_LEAGUES.map((league) => {
 			const row = rowsByLeague.get(league.key);
+			const history = histories.get(league.key);
 			return {
 				...league,
 				fetchedAt: row?.fetchedAt.toISOString() ?? null,
 				eventCount: row ? parseEvents(league.key, row.events).length : 0,
+				historyFetchedAt: history?.fetchedAt ?? null,
+				historyMatchCount: history?.matches.length ?? 0,
+				historySource: history?.source ?? null,
 			};
 		}),
 	};
