@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+	getPredictedTeam,
 	getProbabilityBucketIndex,
 	getTrackedOutcome,
 	isTrackedOutcomeCorrect,
@@ -19,6 +20,10 @@ assert.deepEqual(
 );
 assert.equal(getTrackedOutcome({ home: 0.5, draw: 0.3, away: 0.2 }), null);
 assert.equal(getTrackedOutcome({ home: 0.4, draw: 0.3, away: 0.3 }), null);
+
+assert.equal(getPredictedTeam("away", "Slavia Praha", "Arsenal"), "Arsenal");
+assert.equal(getPredictedTeam("home", "Arsenal", "Slavia Praha"), "Arsenal");
+assert.equal(getPredictedTeam("draw", "Arsenal", "Slavia Praha"), null);
 
 assert.equal(getProbabilityBucketIndex(0.5), null);
 assert.equal(getProbabilityBucketIndex(0.5499), 0);

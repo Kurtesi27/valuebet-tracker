@@ -43,3 +43,13 @@ export function isTrackedOutcomeCorrect(
 	if (selection === "away") return awayGoals > homeGoals;
 	return homeGoals === awayGoals;
 }
+
+export function getPredictedTeam(
+	selection: TrackedOutcome,
+	homeTeam: string,
+	awayTeam: string,
+): string | null {
+	if (selection === "home") return homeTeam;
+	if (selection === "away") return awayTeam;
+	return null;
+}
