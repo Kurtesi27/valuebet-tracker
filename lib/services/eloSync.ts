@@ -9,10 +9,12 @@ import {
 	fetchFinishedFixtures,
 	type ApiFootballFinishedFixture,
 } from "@/lib/services/apiFootball";
+import { settleFinishedForecasts } from "@/lib/services/probabilityTracking";
 
 export type EloSyncSummary = {
 	fetchedCount: number;
 	archivedHistoryCount: number;
+	settledForecastCount: number;
 	processedCount: number;
 	duplicateCount: number;
 	unmatchedCount: number;
@@ -112,7 +114,12 @@ function isAfterTeamSnapshots(
 
 async function replayEloHistory(
 	fixtures: ApiFootballFinishedFixture[],
-): Promise<Omit<EloSyncSummary, "fetchedCount" | "archivedHistoryCount">> {
+): Promise<
+	Omit<
+		EloSyncSummary,
+		"fetchedCount" | "archivedHistoryCount" | "settledForecastCount"
+	>
+> {
 	for (let attempt = 0; attempt < 3; attempt += 1) {
 		try {
 			return await prisma.$transaction(
@@ -166,7 +173,7 @@ async function replayEloHistory(
 					);
 					const summary: Omit<
 						EloSyncSummary,
-						"fetchedCount" | "archivedHistoryCount"
+						"fetchedCount" | "archivedHistoryCount" | "settledForecastCount"
 					> = {
 						processedCount: 0,
 						duplicateCount: 0,
@@ -398,9 +405,12 @@ async function replayEloHistory(
 export async function syncEloResults(): Promise<EloSyncSummary> {
 	const fixtures = await fetchFinishedFixtures();
 	const archivedHistoryCount = await archiveDailyApiFootballHistory(fixtures);
+	const summary = await replayEloHistory(fixtures);
+	const settledForecastCount = await settleFinishedForecasts(fixtures);
 	return {
 		fetchedCount: fixtures.length,
 		archivedHistoryCount,
-		...(await replayEloHistory(fixtures)),
+		...summary,
+		settledForecastCount,
 	};
 }

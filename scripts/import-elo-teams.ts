@@ -44,7 +44,12 @@ function parseInitialRatings(csv: string): InitialTeamRating[] {
 async function main() {
 	const csvPath = resolve(process.cwd(), "elo_inicial.csv");
 	const rows = parseInitialRatings(await readFile(csvPath, "utf8"));
-	const shouldApply = process.argv.includes("--apply");
+	const args = process.argv.slice(2);
+	const unknownArgs = args.filter((argument) => argument !== "--apply");
+	if (unknownArgs.length > 0) {
+		throw new Error(`Argumentos não suportados: ${unknownArgs.join(", ")}.`);
+	}
+	const shouldApply = args.includes("--apply");
 	console.info(`CSV validado: ${rows.length} ratings, snapshot ${rows[0]?.snapshotDate.toISOString().slice(0, 10) ?? "—"}.`);
 
 	if (!shouldApply) {
@@ -52,6 +57,7 @@ async function main() {
 		return;
 	}
 
+	console.info("Modo seguro: apenas cria registos em EloTeam; não atualiza nem apaga registos existentes.");
 	const existing = await prisma.eloTeam.findMany({
 		select: { teamName: true },
 	});

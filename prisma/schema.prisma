@@ -78,9 +78,9 @@ model BetLog {
 }
 
 model playing_with_neon {
-  id    Int     @id @default(autoincrement())
+  id    Int    @id @default(autoincrement())
   name  String
-  value Float?  @db.Real
+  value Float? @db.Real
 }
 
 enum CompetitionType {
@@ -98,38 +98,38 @@ enum EloSyncStatus {
 }
 
 model EloTeam {
-  id            String     @id @default(uuid())
-  teamName      String     @unique
-  country       String
-  elo           Int        @default(1500)
-  initialElo    Int        @default(1500)
-  initialEloAt  DateTime?
-  apiTeamId     Int?       @unique
-  updatedAt     DateTime   @updatedAt
-  createdAt     DateTime   @default(now())
-  homeMatches   EloMatch[] @relation("EloHomeTeam")
-  awayMatches   EloMatch[] @relation("EloAwayTeam")
+  id           String     @id @default(uuid())
+  teamName     String     @unique
+  country      String
+  elo          Int        @default(1500)
+  initialElo   Int        @default(1500)
+  initialEloAt DateTime?
+  apiTeamId    Int?       @unique
+  updatedAt    DateTime   @updatedAt
+  createdAt    DateTime   @default(now())
+  homeMatches  EloMatch[] @relation("EloHomeTeam")
+  awayMatches  EloMatch[] @relation("EloAwayTeam")
 }
 
 model EloMatch {
-  id                String          @id @default(uuid())
-  apiFixtureId      Int             @unique
-  apiLeagueId       Int
-  leagueName        String
-  competitionKey    String
-  playedAt          DateTime
-  homeTeamId        String
-  awayTeamId        String
-  homeGoals         Int
-  awayGoals         Int
-  competitionType   CompetitionType
-  homeEloBefore     Int
-  awayEloBefore     Int
-  homeEloAfter      Int
-  awayEloAfter      Int
-  processedAt       DateTime        @default(now())
-  homeTeam          EloTeam         @relation("EloHomeTeam", fields: [homeTeamId], references: [id])
-  awayTeam          EloTeam         @relation("EloAwayTeam", fields: [awayTeamId], references: [id])
+  id              String          @id @default(uuid())
+  apiFixtureId    Int             @unique
+  apiLeagueId     Int
+  leagueName      String
+  competitionKey  String
+  playedAt        DateTime
+  homeTeamId      String
+  awayTeamId      String
+  homeGoals       Int
+  awayGoals       Int
+  competitionType CompetitionType
+  homeEloBefore   Int
+  awayEloBefore   Int
+  homeEloAfter    Int
+  awayEloAfter    Int
+  processedAt     DateTime        @default(now())
+  homeTeam        EloTeam         @relation("EloHomeTeam", fields: [homeTeamId], references: [id])
+  awayTeam        EloTeam         @relation("EloAwayTeam", fields: [awayTeamId], references: [id])
 
   @@index([homeTeamId, playedAt])
   @@index([awayTeamId, playedAt])
@@ -137,12 +137,32 @@ model EloMatch {
 }
 
 model EloSyncRun {
-  localDate      String         @id
-  status         EloSyncStatus  @default(RUNNING)
-  startedAt      DateTime       @default(now())
+  localDate      String        @id
+  status         EloSyncStatus @default(RUNNING)
+  startedAt      DateTime      @default(now())
   completedAt    DateTime?
-  processedCount Int            @default(0)
-  duplicateCount Int            @default(0)
-  unmatchedCount Int             @default(0)
-  error           String?
+  processedCount Int           @default(0)
+  duplicateCount Int           @default(0)
+  unmatchedCount Int           @default(0)
+  error          String?
+}
+
+model ProbabilityForecast {
+  id               String    @id @default(uuid())
+  eventId          String    @unique
+  leagueKey        String
+  startsAt         DateTime
+  homeTeam         String
+  awayTeam         String
+  selection        String
+  probability      Float
+  confidenceSource String
+  correct          Boolean?
+  homeGoals        Int?
+  awayGoals        Int?
+  recordedAt       DateTime  @default(now())
+  settledAt        DateTime?
+
+  @@index([probability, correct])
+  @@index([startsAt])
 }

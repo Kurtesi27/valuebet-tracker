@@ -200,6 +200,7 @@ export default function OddsFilter() {
 	const [pageError, setPageError] = useState("");
 	const [refreshMessage, setRefreshMessage] = useState("");
 	const [refreshError, setRefreshError] = useState("");
+	const [trackingError, setTrackingError] = useState("");
 	const [currentTime, setCurrentTime] = useState(0);
 
 	useEffect(() => {
@@ -308,6 +309,52 @@ export default function OddsFilter() {
 		validFilters,
 		currentTime,
 	]);
+
+	const visibleFixtureIds = candidates
+		.map((candidate) => candidate.fixture.id)
+		.join("\n");
+	const visibleForecastSignature = candidates
+		.map(({ fixture }) => {
+			const probabilities = fixture.confidence?.probabilities;
+			return [
+				fixture.id,
+				fixture.confidence?.source ?? "unavailable",
+				probabilities?.home ?? "",
+				probabilities?.draw ?? "",
+				probabilities?.away ?? "",
+			].join(":");
+		})
+		.join("\n");
+
+	useEffect(() => {
+		if (loading || pageError || !visibleFixtureIds) return;
+		const controller = new AbortController();
+		async function recordForecasts() {
+			try {
+				const response = await fetch("/api/probability-tracking", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ fixtureIds: visibleFixtureIds.split("\n") }),
+					signal: controller.signal,
+				});
+				if (!response.ok) {
+					throw new Error(
+						await getErrorMessage(response, "Não foi possível registar as previsões elegíveis."),
+					);
+				}
+				setTrackingError("");
+			} catch (error) {
+				if (error instanceof DOMException && error.name === "AbortError") return;
+				setTrackingError(
+					error instanceof Error
+						? error.message
+						: "Ocorreu um erro ao registar as previsões.",
+				);
+			}
+		}
+		void recordForecasts();
+		return () => controller.abort();
+	}, [loading, pageError, visibleFixtureIds, visibleForecastSignature]);
 
 	async function handleRefresh() {
 		if (selectedLeagues.length === 0) {
@@ -443,6 +490,12 @@ export default function OddsFilter() {
 							ValueBet Engine
 						</Link>
 						<Link
+							href="/probability"
+							className="inline-flex h-11 items-center justify-center rounded-md border border-white/25 px-4 text-sm font-semibold text-emerald-50 transition-colors hover:bg-white/10"
+						>
+							Taxa de acerto
+						</Link>
+						<Link
 							href="/bankroll"
 							className="inline-flex h-11 items-center justify-center rounded-md bg-emerald-400 px-4 text-sm font-semibold text-[#10251a] transition-colors hover:bg-emerald-300"
 						>
@@ -571,6 +624,7 @@ export default function OddsFilter() {
 					)}
 					{pageError && <p className="mt-4 text-sm text-rose-700" role="alert">{pageError}</p>}
 					{refreshError && <p className="mt-4 text-sm text-rose-700" role="alert">{refreshError}</p>}
+					{trackingError && <p className="mt-4 text-sm text-rose-700" role="alert">{trackingError}</p>}
 					{refreshMessage && <p className="mt-4 text-sm text-[var(--accent-strong)]" role="status">{refreshMessage}</p>}
 					{lastUpdated && (
 						<p className="mt-3 text-xs text-[var(--muted)]">

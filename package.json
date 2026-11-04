@@ -12,6 +12,7 @@
     "test:elo": "tsx scripts/test-calc-elo.ts",
     "test:api-football": "tsx scripts/test-api-football.ts",
     "test:match-confidence": "tsx scripts/test-match-confidence.ts",
+    "test:probability-tracking": "tsx scripts/test-probability-tracking.ts",
     "report:team-names": "node --env-file=.env --import tsx scripts/report-team-name-matches.ts",
     "import:elo": "node --env-file=.env --import tsx scripts/import-elo-teams.ts",
     "test:bankroll-api": "tsx scripts/test-bankroll-api.ts",

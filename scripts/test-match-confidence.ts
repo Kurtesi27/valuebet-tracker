@@ -9,6 +9,10 @@ import { normalizeTeamName } from "@/lib/math/teamIdentity";
 
 assert.equal(normalizeTeamName("Shakhtar Donetsk"), "shakhtar");
 assert.equal(normalizeTeamName("Sporting CP"), "sporting");
+assert.equal(normalizeTeamName("Gençlerbirliği S.K."), normalizeTeamName("Genclerbirligi"));
+assert.equal(normalizeTeamName("Deportivo La Coruna"), normalizeTeamName("Depor"));
+assert.equal(normalizeTeamName("Halmstad"), normalizeTeamName("Halmstads BK"));
+assert.equal(normalizeTeamName("Bolton"), normalizeTeamName("Bolton Wanderers"));
 assert.equal(normalizeTeamName("Union Saint-Gilloise"), normalizeTeamName("St Gillis"));
 assert.equal(normalizeTeamName("FC Copenhagen"), normalizeTeamName("FC Kobenhavn"));
 assert.equal(normalizeTeamName("Red Star Belgrade"), normalizeTeamName("Crvena Zvezda"));

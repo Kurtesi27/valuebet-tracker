@@ -63,6 +63,14 @@ response is stored in PostgreSQL for 30 minutes. Filter changes use the data
 already loaded by the browser; explicit refreshes only request leagues whose
 cache has expired.
 
+The odds page records the first displayed pre-match selection above 50% for each
+fixture. The selected outcome and probability are frozen, then the daily
+API-Football sync settles the prediction against the final score. The `/probability`
+page reports accuracy in the 50–55%, 55–60%, 60–65%, 65–70%, and 70%+
+probability buckets and can filter by competition and team. Only fixtures
+displayed by the active odds filters are recorded; duplicate views do not
+overwrite the original forecast.
+
 ### Estimated match confidence
 
 The confidence field is an estimate for the selected 1X2 outcome, not a
@@ -218,7 +226,9 @@ A positive value indicates theoretical positive expected value under that probab
    ```
 
    The first command only validates and simulates the CSV import. The second
-   creates missing Elo teams and does not overwrite existing ratings.
+   creates missing rows in `EloTeam` only; it never updates or deletes existing
+   teams and does not touch bets, logs, or any other table. Existing Elo ratings
+   are preserved.
 
 6. **Start the Next.js development server:**
 
@@ -234,6 +244,7 @@ A positive value indicates theoretical positive expected value under that probab
    npm run test:elo
    npm run test:api-football
    npm run test:match-confidence
+   npm run test:probability-tracking
    ```
 
    To test the live ingestion locally, start `npm run dev` and call

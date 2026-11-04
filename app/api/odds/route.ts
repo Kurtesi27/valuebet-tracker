@@ -15,7 +15,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export async function GET() {
 	try {
-		return NextResponse.json(await getCachedOdds());
+		const snapshot = await getCachedOdds();
+		return NextResponse.json(snapshot);
 	} catch (error) {
 		console.error("[ODDS] Falha ao ler cache:", error);
 		return NextResponse.json(
@@ -61,9 +62,10 @@ export async function POST(request: Request) {
 			historyResult.refreshedCount === 0
 				? 502
 				: 200;
+		const snapshot = await getCachedOdds();
 		return NextResponse.json(
 			{
-				snapshot: await getCachedOdds(),
+				snapshot,
 				errors,
 				refreshedCount: oddsResult.refreshedCount,
 				historyRefreshedCount: historyResult.refreshedCount,
