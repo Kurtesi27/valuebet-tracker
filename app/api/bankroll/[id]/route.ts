@@ -79,3 +79,29 @@ export async function PATCH(
 		);
 	}
 }
+
+export async function DELETE(
+	_request: Request,
+	{ params }: { params: Promise<{ id: string }> },
+) {
+	const { id } = await params;
+	try {
+		const result = await prisma.betLog.deleteMany({
+			where: { id, matchId: null },
+		});
+		if (result.count === 0) {
+			return NextResponse.json(
+				{ error: "A aposta não foi encontrada." },
+				{ status: 404 },
+			);
+		}
+
+		return NextResponse.json({ success: true });
+	} catch (error) {
+		console.error("[BANKROLL] Failed to delete bet:", error);
+		return NextResponse.json(
+			{ error: "Não foi possível apagar a aposta." },
+			{ status: 500 },
+		);
+	}
+}

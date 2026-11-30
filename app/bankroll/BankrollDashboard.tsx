@@ -75,6 +75,8 @@ const percentFormatter = new Intl.NumberFormat("pt-PT", {
 });
 const DEFAULT_YEAR = 2026;
 const CUSTOM_BET_TYPES_STORAGE_KEY = "valuebet-tracker.custom-bet-types";
+const HIDDEN_FILTER_BET_TYPES_STORAGE_KEY = "valuebet-tracker.hidden-filter-bet-types";
+const ALWAYS_HIDDEN_FILTER_BET_TYPES = ["casino", "handicap"];
 const EMPTY_BET_TYPE_PERFORMANCE: BetTypePerformance = {
 	betType: "",
 	totalBets: 0,
@@ -151,13 +153,16 @@ export default function BankrollDashboard() {
 	const [manualDate, setManualDate] = useState("");
 	const [manualType, setManualType] = useState("Simples");
 	const [customBetTypes, setCustomBetTypes] = useState<string[]>([]);
+	const [hiddenFilterBetTypes, setHiddenFilterBetTypes] = useState<string[]>([]);
 	const [creatingBetType, setCreatingBetType] = useState(false);
 	const [newBetType, setNewBetType] = useState("");
+	const [typeFilterMenuOpen, setTypeFilterMenuOpen] = useState(false);
 	const [manualStake, setManualStake] = useState("");
 	const [manualProfit, setManualProfit] = useState("");
 	const [manualPending, setManualPending] = useState(false);
 	const [savingBet, setSavingBet] = useState(false);
 	const [editingBet, setEditingBet] = useState<Bet | null>(null);
+	const [deletingBetId, setDeletingBetId] = useState<string | null>(null);
 	const [resolutionStatus, setResolutionStatus] = useState<
 		"GREEN" | "RED" | "VOID"
 	>("GREEN");
@@ -237,6 +242,68 @@ export default function BankrollDashboard() {
 			}
 		});
 	}, []);
+
+	useEffect(() => {
+		void Promise.resolve().then(() => {
+			try {
+				const storedTypes = window.localStorage.getItem(
+					HIDDEN_FILTER_BET_TYPES_STORAGE_KEY,
+				);
+				if (!storedTypes) return;
+				const parsed: unknown = JSON.parse(storedTypes);
+				if (
+					Array.isArray(parsed) &&
+					parsed.every((type) => typeof type === "string")
+				) {
+					setHiddenFilterBetTypes(
+						parsed.filter(
+							(type) => !ALWAYS_HIDDEN_FILTER_BET_TYPES.includes(type),
+						),
+					);
+				}
+			} catch (error) {
+				console.error("[BANKROLL] Failed to load hidden filter bet types:", error);
+				setFormError("Não foi possível carregar as preferências dos filtros.");
+			}
+		});
+	}, []);
+
+	function hideBetTypeFromFilters(betType: string) {
+		const normalizedType = normalizeBetText(betType);
+		if (ALWAYS_HIDDEN_FILTER_BET_TYPES.includes(normalizedType)) return;
+		const updatedTypes = [...new Set([...hiddenFilterBetTypes, normalizedType])];
+		try {
+			window.localStorage.setItem(
+				HIDDEN_FILTER_BET_TYPES_STORAGE_KEY,
+				JSON.stringify(updatedTypes),
+			);
+		} catch (error) {
+			console.error("[BANKROLL] Failed to hide filter bet type:", error);
+			setFormError("Não foi possível guardar a alteração dos filtros.");
+			return;
+		}
+		setHiddenFilterBetTypes(updatedTypes);
+		if (normalizeBetText(typeFilter) === normalizedType) {
+			setTypeFilter("");
+			setPage(1);
+		}
+		setTypeFilterMenuOpen(false);
+		setFormError("");
+		setFormMessage(`"${betType}" foi removido dos filtros. As apostas não foram apagadas.`);
+	}
+
+	function restoreHiddenFilterBetTypes() {
+		try {
+			window.localStorage.removeItem(HIDDEN_FILTER_BET_TYPES_STORAGE_KEY);
+		} catch (error) {
+			console.error("[BANKROLL] Failed to restore hidden filter bet types:", error);
+			setFormError("Não foi possível repor os métodos removidos dos filtros.");
+			return;
+		}
+		setHiddenFilterBetTypes([]);
+		setFormError("");
+		setFormMessage("Métodos ocultados repostos nos filtros.");
+	}
 
 	function addCustomBetType() {
 		const value = newBetType.trim();
@@ -381,6 +448,44 @@ export default function BankrollDashboard() {
 		}
 	}
 
+	async function handleDeleteBet(bet: Bet) {
+		const confirmed = window.confirm(
+			`Tens a certeza de que queres apagar esta aposta "${bet.betType}"? Esta ação é permanente.`,
+		);
+		if (!confirmed) return;
+
+		setDeletingBetId(bet.id);
+		setFormError("");
+		setFormMessage("");
+		try {
+			const response = await fetch(`/api/bankroll/${bet.id}`, {
+				method: "DELETE",
+			});
+			if (!response.ok) {
+				throw new Error(
+					await getErrorMessage(response, "Não foi possível apagar a aposta."),
+				);
+			}
+
+			if (editingBet?.id === bet.id) setEditingBet(null);
+			setFormMessage("Aposta apagada com sucesso.");
+			setLoading(true);
+			if (page === 1) {
+				await loadDashboard();
+			} else {
+				setPage(1);
+			}
+		} catch (error) {
+			setFormError(
+				error instanceof Error
+					? error.message
+					: "Ocorreu um erro ao apagar a aposta.",
+			);
+		} finally {
+			setDeletingBetId(null);
+		}
+	}
+
 	async function handleImport(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (!selectedFile) {
@@ -454,6 +559,13 @@ export default function BankrollDashboard() {
 			...customBetTypes,
 		]),
 	];
+	const filterBetTypes = availableBetTypes.filter((betType) => {
+		const normalizedType = normalizeBetText(betType);
+		return (
+			!ALWAYS_HIDDEN_FILTER_BET_TYPES.includes(normalizedType) &&
+			!hiddenFilterBetTypes.includes(normalizedType)
+		);
+	});
 	const summary = activeData?.summary;
 	const periodSummary = monthFilter
 		? activeData?.selectedMonthSummary
@@ -1075,25 +1187,81 @@ export default function BankrollDashboard() {
 									))}
 								</select>
 							</label>
-							<label className="flex h-10 items-center rounded-md border border-[var(--line)] bg-white px-3 text-sm">
-								<span className="sr-only">Filtrar por tipo</span>
-								<select
-									value={typeFilter}
-									onChange={(event) => {
-										setTypeFilter(event.target.value);
-										setPage(1);
-										setLoading(true);
-									}}
-									className="max-w-44 bg-transparent pr-2 font-medium outline-none"
+							<details
+								className="group relative"
+								open={typeFilterMenuOpen}
+								onToggle={(event) =>
+									setTypeFilterMenuOpen(event.currentTarget.open)
+								}
+							>
+								<summary
+									aria-label="Filtrar por tipo de aposta"
+									className="flex h-10 min-w-36 cursor-pointer list-none items-center rounded-md border border-[var(--line)] bg-white px-3 text-sm font-medium marker:hidden"
 								>
-									<option value="">Todos os tipos</option>
-									{availableBetTypes.map((betType) => (
-										<option key={betType} value={betType}>
+									{typeFilter || "Todos os tipos"}
+									<svg
+										aria-hidden="true"
+										viewBox="0 0 20 20"
+										fill="currentColor"
+										className="ml-auto size-4 text-[var(--muted)]"
+									>
+										<path
+											fillRule="evenodd"
+											d="M5.22 7.47a.75.75 0 0 1 1.06 0L10 11.19l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 8.53a.75.75 0 0 1 0-1.06Z"
+											clipRule="evenodd"
+										/>
+									</svg>
+								</summary>
+								<div className="absolute right-0 z-30 mt-1 max-h-72 min-w-48 overflow-y-auto rounded-md border border-[var(--line)] bg-white p-1 shadow-lg">
+									<button
+										type="button"
+										onClick={(event) => {
+											setTypeFilter("");
+											setPage(1);
+											setLoading(true);
+											event.currentTarget.closest("details")?.removeAttribute("open");
+										}}
+										className={`w-full rounded px-3 py-2 text-left text-sm hover:bg-[var(--surface-muted)] ${
+											typeFilter ? "text-[var(--muted)]" : "font-semibold"
+										}`}
+									>
+										Todos os tipos
+									</button>
+									{filterBetTypes.map((betType) => (
+										<button
+											key={betType}
+											type="button"
+											onClick={(event) => {
+												setTypeFilter(betType);
+												setPage(1);
+												setLoading(true);
+												event.currentTarget.closest("details")?.removeAttribute("open");
+											}}
+											onContextMenu={(event) => {
+												event.preventDefault();
+												hideBetTypeFromFilters(betType);
+											}}
+											title="Clique para filtrar; botão direito para remover dos filtros"
+											className={`w-full rounded px-3 py-2 text-left text-sm hover:bg-[var(--surface-muted)] ${
+												normalizeBetText(typeFilter) === normalizeBetText(betType)
+													? "font-semibold"
+													: ""
+											}`}
+										>
 											{betType}
-										</option>
+										</button>
 									))}
-								</select>
-							</label>
+									{hiddenFilterBetTypes.length > 0 && (
+										<button
+											type="button"
+											onClick={restoreHiddenFilterBetTypes}
+											className="mt-1 w-full border-t border-[var(--line)] px-3 py-2 text-left text-xs font-semibold text-[var(--accent-strong)] hover:bg-[var(--surface-muted)]"
+										>
+											Repor métodos removidos
+										</button>
+									)}
+								</div>
+							</details>
 							<label className="flex h-10 items-center rounded-md border border-[var(--line)] bg-white px-3 text-sm">
 								<span className="sr-only">Filtrar por estado</span>
 								<select
@@ -1155,13 +1323,41 @@ export default function BankrollDashboard() {
 												</span>
 											</td>
 											<td className="px-5 py-3.5 text-right sm:px-6">
+												<div className="flex items-center justify-end gap-2">
 												<button
 													type="button"
 													onClick={() => startEditingBet(bet)}
+													disabled={deletingBetId !== null}
 													className="rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
 												>
 													{bet.status === "PENDING" ? "Resolver" : "Editar"}
 												</button>
+												<button
+													type="button"
+													onClick={() => void handleDeleteBet(bet)}
+													disabled={deletingBetId !== null}
+													aria-label={`Apagar aposta ${bet.betType}`}
+													title="Apagar aposta"
+													className="inline-flex size-8 items-center justify-center rounded-md border border-rose-200 text-rose-700 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+												>
+													{deletingBetId === bet.id ? (
+														<span className="text-xs">…</span>
+													) : (
+														<svg
+															aria-hidden="true"
+															viewBox="0 0 24 24"
+															fill="none"
+															stroke="currentColor"
+															strokeWidth="1.8"
+															strokeLinecap="round"
+															strokeLinejoin="round"
+															className="size-4"
+														>
+															<path d="M3 6h18M8 6V4h8v2m3 0-.8 14H5.8L5 6m4 4v6m6-6v6" />
+														</svg>
+													)}
+												</button>
+												</div>
 											</td>
 										</tr>
 										{editingBet?.id === bet.id && (

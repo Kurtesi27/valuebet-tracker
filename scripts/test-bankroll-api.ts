@@ -3,7 +3,10 @@ import * as XLSX from "xlsx";
 import { GET } from "../app/api/bankroll/route";
 import { POST as importBets } from "../app/api/bankroll/import/route";
 import { POST as createManualBet } from "../app/api/bankroll/route";
-import { PATCH as resolveBet } from "../app/api/bankroll/[id]/route";
+import {
+	DELETE as deleteBet,
+	PATCH as resolveBet,
+} from "../app/api/bankroll/[id]/route";
 import { prisma } from "../lib/db";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -293,6 +296,27 @@ async function main() {
 			throw new Error("The custom bet types response has an invalid shape.");
 		}
 		assert.ok(customTypesResult.betTypes.includes(customMethodType));
+		const deleteCustomBetResponse = await deleteBet(
+			new Request(`http://localhost/api/bankroll/${customMethodBetId}`, {
+				method: "DELETE",
+			}),
+			{ params: Promise.resolve({ id: customMethodBetId }) },
+		);
+		assert.equal(deleteCustomBetResponse.status, 200);
+		assert.equal(
+			await prisma.betLog.findUnique({
+				where: { id: customMethodBetId },
+			}),
+			null,
+		);
+		const missingBetResponse = await deleteBet(
+			new Request("http://localhost/api/bankroll/missing-bet", {
+				method: "DELETE",
+			}),
+			{ params: Promise.resolve({ id: "missing-bet" }) },
+		);
+		assert.equal(missingBetResponse.status, 404);
+		customMethodBetId = null;
 
 		const normalizedTypeSearch = await GET(
 			new Request(
