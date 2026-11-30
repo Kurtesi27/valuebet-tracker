@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { GET } from "../app/api/bankroll/route";
 import { POST as importBets } from "../app/api/bankroll/import/route";
 import { POST as createManualBet } from "../app/api/bankroll/route";
+import { POST as adminLogin } from "../app/api/admin/session/route";
 import {
 	DELETE as deleteBet,
 	PATCH as resolveBet,
@@ -14,6 +15,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 async function main() {
+	const previousAdminPassword = process.env.BANKROLL_ADMIN_PASSWORD;
+	const previousSessionSecret = process.env.BANKROLL_SESSION_SECRET;
+	process.env.BANKROLL_ADMIN_PASSWORD = "test-admin-password-123";
+	process.env.BANKROLL_SESSION_SECRET =
+		"test-session-secret-with-at-least-32-characters";
 	const testType = `api-month-test-${Date.now()}`;
 	const importType = `api-import-test-${Date.now()}`;
 	const customMethodType = `api-custom-method-test-${Date.now()}`;
@@ -113,6 +119,51 @@ async function main() {
 	});
 
 	try {
+		const unauthorizedResponse = await createManualBet(
+			new Request("http://localhost/api/bankroll", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					date: "2001-02-20T12:00:00.000Z",
+					betType: "Simples",
+					stake: 1,
+					profit: 1,
+				}),
+			}),
+		);
+		assert.equal(unauthorizedResponse.status, 401);
+
+		const invalidLoginResponse = await adminLogin(
+			new Request("http://localhost/api/admin/session", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ password: "wrong-password-123" }),
+			}),
+		);
+		assert.equal(invalidLoginResponse.status, 401);
+
+		const loginResponse = await adminLogin(
+			new Request("http://localhost/api/admin/session", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ password: "test-admin-password-123" }),
+			}),
+		);
+		assert.equal(loginResponse.status, 200);
+		const authCookie = loginResponse.headers.get("set-cookie")?.split(";", 1)[0];
+		assert.ok(authCookie);
+		const authenticatedDashboard = await GET(
+			new Request("http://localhost/api/bankroll?year=2001", {
+				headers: { Cookie: authCookie },
+			}),
+		);
+		const authenticatedDashboardData: unknown =
+			await authenticatedDashboard.json();
+		if (!isRecord(authenticatedDashboardData)) {
+			throw new Error("The authenticated bankroll response is invalid.");
+		}
+		assert.equal(authenticatedDashboardData.isAdmin, true);
+
 		const response = await GET(
 			new Request(
 				`http://localhost/api/bankroll?year=2001&month=2001-02&type=${testType}&pageSize=2`,
@@ -212,7 +263,10 @@ async function main() {
 		const resolveResponse = await resolveBet(
 			new Request("http://localhost/api/bankroll/resolve", {
 				method: "PATCH",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					Cookie: authCookie,
+				},
 				body: JSON.stringify({ status: "RED", profit: -30 }),
 			}),
 			{ params: Promise.resolve({ id: pendingBet.id }) },
@@ -245,7 +299,10 @@ async function main() {
 
 		const pendingForm = new Request("http://localhost/api/bankroll", {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: {
+				"Content-Type": "application/json",
+				Cookie: authCookie,
+			},
 			body: JSON.stringify({
 				date: "2001-02-21T12:00:00.000Z",
 				betType: "Simples",
@@ -270,7 +327,10 @@ async function main() {
 		const customMethodResponse = await createManualBet(
 			new Request("http://localhost/api/bankroll", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					Cookie: authCookie,
+				},
 				body: JSON.stringify({
 					date: "2001-02-22T12:00:00.000Z",
 					betType: customMethodType,
@@ -296,9 +356,22 @@ async function main() {
 			throw new Error("The custom bet types response has an invalid shape.");
 		}
 		assert.ok(customTypesResult.betTypes.includes(customMethodType));
+		const unauthorizedDeleteResponse = await deleteBet(
+			new Request(`http://localhost/api/bankroll/${customMethodBetId}`, {
+				method: "DELETE",
+			}),
+			{ params: Promise.resolve({ id: customMethodBetId }) },
+		);
+		assert.equal(unauthorizedDeleteResponse.status, 401);
+		assert.ok(
+			await prisma.betLog.findUnique({
+				where: { id: customMethodBetId },
+			}),
+		);
 		const deleteCustomBetResponse = await deleteBet(
 			new Request(`http://localhost/api/bankroll/${customMethodBetId}`, {
 				method: "DELETE",
+				headers: { Cookie: authCookie },
 			}),
 			{ params: Promise.resolve({ id: customMethodBetId }) },
 		);
@@ -312,6 +385,7 @@ async function main() {
 		const missingBetResponse = await deleteBet(
 			new Request("http://localhost/api/bankroll/missing-bet", {
 				method: "DELETE",
+				headers: { Cookie: authCookie },
 			}),
 			{ params: Promise.resolve({ id: "missing-bet" }) },
 		);
@@ -404,6 +478,7 @@ async function main() {
 		const importResponse = await importBets(
 			new Request("http://localhost/api/bankroll/import", {
 				method: "POST",
+				headers: { Cookie: authCookie },
 				body: formData,
 			}),
 		);
@@ -436,6 +511,16 @@ async function main() {
 			},
 		});
 		await prisma.$disconnect();
+		if (previousAdminPassword === undefined) {
+			delete process.env.BANKROLL_ADMIN_PASSWORD;
+		} else {
+			process.env.BANKROLL_ADMIN_PASSWORD = previousAdminPassword;
+		}
+		if (previousSessionSecret === undefined) {
+			delete process.env.BANKROLL_SESSION_SECRET;
+		} else {
+			process.env.BANKROLL_SESSION_SECRET = previousSessionSecret;
+		}
 	}
 }
 

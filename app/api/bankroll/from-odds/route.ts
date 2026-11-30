@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/bankroll-auth";
 import { prisma } from "@/lib/db";
 import {
 	findCachedFixture,
@@ -44,6 +45,9 @@ function isAddOddsBetRequest(
 }
 
 export async function POST(request: Request) {
+	const authorizationError = requireAdmin(request);
+	if (authorizationError) return authorizationError;
+
 	let body: unknown;
 	try {
 		body = await request.json();

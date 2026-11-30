@@ -27,6 +27,21 @@ Comparing raw odds alone can be misleading: bookmaker prices include a margin, a
 
 The application does not scrape bookmaker websites or use headless browsers.
 
+## Public bankroll with administrator access
+
+The bankroll dashboard is publicly readable, but changing, importing, resolving,
+or deleting bets requires the administrator session. Configure
+`BANKROLL_ADMIN_PASSWORD` (at least 12 characters) and
+`BANKROLL_SESSION_SECRET` (at least 32 characters) in `.env` for local
+development and in the deployment platform's server-side environment variables
+for production. Use unique, randomly generated values and never expose them with
+a `NEXT_PUBLIC_` prefix.
+
+Open `/login` to sign in. The HttpOnly session cookie expires after seven days.
+There is no public registration: this single-admin setup keeps the existing
+shared bankroll intact while preventing visitors from changing it. The data
+remains visible to visitors by design.
+
 ## Auditing team-name matches
 
 To compare bookmaker names in the local odds cache with Elo team names without

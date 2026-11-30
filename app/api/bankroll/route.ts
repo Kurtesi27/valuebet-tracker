@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isAdminSession, requireAdmin } from "@/lib/bankroll-auth";
 import { prisma } from "@/lib/db";
 import {
 	BANKROLL_BET_TYPES,
@@ -289,6 +290,7 @@ export async function GET(request: Request) {
 		}
 
 		return NextResponse.json({
+			isAdmin: isAdminSession(request),
 			summary: {
 				initialBankroll: INITIAL_BANKROLL,
 				currentBankroll: INITIAL_BANKROLL + totalProfit,
@@ -379,6 +381,9 @@ function isManualBetRequest(value: unknown): value is ManualBetRequest {
 }
 
 export async function POST(request: Request) {
+	const authorizationError = requireAdmin(request);
+	if (authorizationError) return authorizationError;
+
 	let body: unknown;
 	try {
 		body = await request.json();

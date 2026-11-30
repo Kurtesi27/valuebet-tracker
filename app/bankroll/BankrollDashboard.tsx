@@ -47,6 +47,7 @@ type BetTypePerformance = {
 };
 
 type DashboardData = {
+	isAdmin: boolean;
 	summary: Summary;
 	selectedYear: number;
 	availableYears: number[];
@@ -144,6 +145,8 @@ function fullMonthLabel(value: string): string {
 
 export default function BankrollDashboard() {
 	const [data, setData] = useState<DashboardData | null>(null);
+	const [isAdmin, setIsAdmin] = useState(false);
+	const [loggingOut, setLoggingOut] = useState(false);
 	const [selectedYear, setSelectedYear] = useState(DEFAULT_YEAR);
 	const [selectedPerformanceType, setSelectedPerformanceType] =
 		useState<string>("Multiplas");
@@ -197,6 +200,7 @@ export default function BankrollDashboard() {
 			}
 			const result = (await response.json()) as DashboardData;
 			setData(result);
+			setIsAdmin(result.isAdmin);
 			setRequestError("");
 		} catch (error) {
 			if (error instanceof DOMException && error.name === "AbortError") return;
@@ -209,6 +213,28 @@ export default function BankrollDashboard() {
 			if (!signal?.aborted) setLoading(false);
 		}
 	}, [monthFilter, page, searchFilter, selectedYear, statusFilter, typeFilter]);
+
+	async function handleLogout() {
+		setLoggingOut(true);
+		setFormError("");
+		try {
+			const response = await fetch("/api/admin/session", { method: "DELETE" });
+			if (!response.ok) {
+				throw new Error("Não foi possível terminar a sessão.");
+			}
+			setIsAdmin(false);
+			setEditingBet(null);
+			setFormMessage("Sessão terminada.");
+		} catch (error) {
+			setFormError(
+				error instanceof Error
+					? error.message
+					: "Ocorreu um erro ao terminar a sessão.",
+			);
+		} finally {
+			setLoggingOut(false);
+		}
+	}
 
 	useEffect(() => {
 		const controller = new AbortController();
@@ -667,11 +693,36 @@ export default function BankrollDashboard() {
 						>
 							Voltar ao ValueBet Engine
 						</Link>
+						{isAdmin ? (
+							<button
+								type="button"
+								onClick={() => void handleLogout()}
+								disabled={loggingOut}
+								className="inline-flex h-10 items-center justify-center rounded-md border border-white/20 px-4 text-sm font-semibold text-emerald-50 transition-colors hover:bg-white/10 disabled:opacity-60"
+							>
+								{loggingOut ? "A terminar..." : "Terminar sessão"}
+							</button>
+						) : (
+							<Link
+								href="/login"
+								className="inline-flex h-10 items-center justify-center rounded-md bg-emerald-300 px-4 text-sm font-semibold text-[#10251a] transition-colors hover:bg-emerald-200"
+							>
+								Entrar como administrador
+							</Link>
+						)}
 					</div>
 				</div>
 			</header>
 
 			<main className="mx-auto w-full max-w-7xl flex-1 space-y-7 px-5 pb-12 pt-8 sm:px-8 lg:px-10">
+				{!isAdmin && (
+					<div className="flex flex-col gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950 sm:flex-row sm:items-center sm:justify-between">
+						<p>Modo de consulta: apenas o administrador pode alterar a banca.</p>
+						<Link href="/login" className="shrink-0 font-semibold underline">
+							Iniciar sessão
+						</Link>
+					</div>
+				)}
 				<section aria-label="Resumo da banca" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
 					<SummaryCard
 						label="Banca inicial"
@@ -944,7 +995,7 @@ export default function BankrollDashboard() {
 					</div>
 				</section>
 
-				<section className="space-y-4">
+				{isAdmin && <section className="space-y-4">
 					<div className="rounded-xl border border-[var(--line)] bg-white p-5 shadow-sm sm:p-6">
 						<div className="mb-5">
 							<p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--accent-strong)]">
@@ -1147,7 +1198,7 @@ export default function BankrollDashboard() {
 							</form>
 						</div>
 					</details>
-				</section>
+				</section>}
 
 				{(formError || formMessage) && (
 					<div
@@ -1343,7 +1394,7 @@ export default function BankrollDashboard() {
 												</span>
 											</td>
 											<td className="px-5 py-3.5 text-right sm:px-6">
-												<div className="flex items-center justify-end gap-2">
+												{isAdmin ? <div className="flex items-center justify-end gap-2">
 												<button
 													type="button"
 													onClick={() => startEditingBet(bet)}
@@ -1377,10 +1428,10 @@ export default function BankrollDashboard() {
 														</svg>
 													)}
 												</button>
-												</div>
+												</div> : <span className="text-xs text-[var(--muted)]">Só leitura</span>}
 											</td>
 										</tr>
-										{editingBet?.id === bet.id && (
+										{isAdmin && editingBet?.id === bet.id && (
 											<tr className="bg-[var(--surface-muted)]">
 												<td colSpan={6} className="px-5 py-4 sm:px-6">
 													<form

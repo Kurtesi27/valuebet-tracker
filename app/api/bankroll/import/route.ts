@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/bankroll-auth";
 import { prisma } from "@/lib/db";
 import { parseBetHistory } from "@/lib/bankroll-import";
 
@@ -6,6 +7,9 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = new Set([".xlsx", ".csv"]);
 
 export async function POST(request: Request) {
+	const authorizationError = requireAdmin(request);
+	if (authorizationError) return authorizationError;
+
 	let formData: FormData;
 	try {
 		formData = await request.formData();

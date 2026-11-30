@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/bankroll-auth";
 import { prisma } from "@/lib/db";
 
 type ResolutionStatus = "GREEN" | "RED" | "VOID";
@@ -27,6 +28,9 @@ export async function PATCH(
 	request: Request,
 	{ params }: { params: Promise<{ id: string }> },
 ) {
+	const authorizationError = requireAdmin(request);
+	if (authorizationError) return authorizationError;
+
 	let body: unknown;
 	try {
 		body = await request.json();
@@ -81,9 +85,12 @@ export async function PATCH(
 }
 
 export async function DELETE(
-	_request: Request,
+	request: Request,
 	{ params }: { params: Promise<{ id: string }> },
 ) {
+	const authorizationError = requireAdmin(request);
+	if (authorizationError) return authorizationError;
+
 	const { id } = await params;
 	try {
 		const result = await prisma.betLog.deleteMany({
