@@ -76,7 +76,11 @@ const percentFormatter = new Intl.NumberFormat("pt-PT", {
 const DEFAULT_YEAR = 2026;
 const CUSTOM_BET_TYPES_STORAGE_KEY = "valuebet-tracker.custom-bet-types";
 const HIDDEN_FILTER_BET_TYPES_STORAGE_KEY = "valuebet-tracker.hidden-filter-bet-types";
-const ALWAYS_HIDDEN_FILTER_BET_TYPES = ["casino", "handicap"];
+function isAlwaysHiddenFilterBetType(betType: string): boolean {
+	const normalizedType = normalizeBetText(betType);
+	return normalizedType === "casino" || normalizedType.startsWith("handicap");
+}
+
 const EMPTY_BET_TYPE_PERFORMANCE: BetTypePerformance = {
 	betType: "",
 	totalBets: 0,
@@ -256,9 +260,7 @@ export default function BankrollDashboard() {
 					parsed.every((type) => typeof type === "string")
 				) {
 					setHiddenFilterBetTypes(
-						parsed.filter(
-							(type) => !ALWAYS_HIDDEN_FILTER_BET_TYPES.includes(type),
-						),
+						parsed.filter((type) => !isAlwaysHiddenFilterBetType(type)),
 					);
 				}
 			} catch (error) {
@@ -270,7 +272,7 @@ export default function BankrollDashboard() {
 
 	function hideBetTypeFromFilters(betType: string) {
 		const normalizedType = normalizeBetText(betType);
-		if (ALWAYS_HIDDEN_FILTER_BET_TYPES.includes(normalizedType)) return;
+		if (isAlwaysHiddenFilterBetType(betType)) return;
 		const updatedTypes = [...new Set([...hiddenFilterBetTypes, normalizedType])];
 		try {
 			window.localStorage.setItem(
@@ -287,6 +289,9 @@ export default function BankrollDashboard() {
 			setTypeFilter("");
 			setPage(1);
 		}
+		setSelectedPerformanceType((current) =>
+			normalizeBetText(current) === normalizedType ? "Multiplas" : current,
+		);
 		setTypeFilterMenuOpen(false);
 		setFormError("");
 		setFormMessage(`"${betType}" foi removido dos filtros. As apostas não foram apagadas.`);
@@ -562,7 +567,7 @@ export default function BankrollDashboard() {
 	const filterBetTypes = availableBetTypes.filter((betType) => {
 		const normalizedType = normalizeBetText(betType);
 		return (
-			!ALWAYS_HIDDEN_FILTER_BET_TYPES.includes(normalizedType) &&
+			!isAlwaysHiddenFilterBetType(betType) &&
 			!hiddenFilterBetTypes.includes(normalizedType)
 		);
 	});
@@ -805,7 +810,7 @@ export default function BankrollDashboard() {
 							aria-label="Tipo de aposta"
 							className="flex gap-2 overflow-x-auto pb-3"
 						>
-							{availableBetTypes.map((betType) => (
+							{filterBetTypes.map((betType) => (
 								<button
 									key={betType}
 									id={`performance-tab-${normalizeBetText(betType).replace(/\s+/g, "-")}`}
@@ -816,6 +821,11 @@ export default function BankrollDashboard() {
 										normalizeBetText(betType)
 									}
 									onClick={() => setSelectedPerformanceType(betType)}
+									onContextMenu={(event) => {
+										event.preventDefault();
+										hideBetTypeFromFilters(betType);
+									}}
+									title="Clique para ver o desempenho; botão direito para remover das barras"
 									className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${
 										normalizeBetText(selectedPerformanceType) ===
 										normalizeBetText(betType)
@@ -975,14 +985,24 @@ export default function BankrollDashboard() {
 									</select>
 									<button
 										type="button"
+										aria-label={
+											creatingBetType
+												? "Cancelar criação de método"
+												: "Criar método de aposta"
+										}
+										title={
+											creatingBetType
+												? "Cancelar criação"
+												: "Criar método de aposta"
+										}
 										onClick={() => {
 											setCreatingBetType((creating) => !creating);
 											setNewBetType("");
 											setFormError("");
 										}}
-										className="shrink-0 rounded-md border border-[var(--line-strong)] px-3 text-xs font-semibold text-[var(--accent-strong)] hover:bg-[var(--surface-muted)]"
+										className="size-10 shrink-0 rounded-md border border-[var(--line-strong)] text-lg font-semibold text-[var(--accent-strong)] hover:bg-[var(--surface-muted)]"
 									>
-										+ Criar método
+										+
 									</button>
 								</div>
 								{creatingBetType && (
