@@ -13,8 +13,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 async function main() {
 	const testType = `api-month-test-${Date.now()}`;
 	const importType = `api-import-test-${Date.now()}`;
+	const customMethodType = `api-custom-method-test-${Date.now()}`;
 	const performanceSelection = `performance-test-${Date.now()}`;
 	let manualPendingId: string | null = null;
+	let customMethodBetId: string | null = null;
 	await prisma.betLog.createMany({
 		data: [
 			{
@@ -262,6 +264,36 @@ async function main() {
 		assert.equal(manualPendingBet.profit, 0);
 		assert.equal(manualPendingBet.result, "PENDING");
 
+		const customMethodResponse = await createManualBet(
+			new Request("http://localhost/api/bankroll", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					date: "2001-02-22T12:00:00.000Z",
+					betType: customMethodType,
+					stake: 5,
+					profit: 3,
+				}),
+			}),
+		);
+		assert.equal(customMethodResponse.status, 201);
+		const customMethodResult: unknown = await customMethodResponse.json();
+		if (!isRecord(customMethodResult) || typeof customMethodResult.id !== "string") {
+			throw new Error("The custom method entry response is invalid.");
+		}
+		customMethodBetId = customMethodResult.id;
+		const customTypesResponse = await GET(
+			new Request("http://localhost/api/bankroll?year=2001"),
+		);
+		const customTypesResult: unknown = await customTypesResponse.json();
+		if (
+			!isRecord(customTypesResult) ||
+			!Array.isArray(customTypesResult.betTypes)
+		) {
+			throw new Error("The custom bet types response has an invalid shape.");
+		}
+		assert.ok(customTypesResult.betTypes.includes(customMethodType));
+
 		const normalizedTypeSearch = await GET(
 			new Request(
 				"http://localhost/api/bankroll?type=Multiplas&q=CORNER&pageSize=10",
@@ -371,10 +403,11 @@ async function main() {
 		await prisma.betLog.deleteMany({
 			where: {
 				OR: [
-					{ betType: { in: [testType, importType] } },
+					{ betType: { in: [testType, importType, customMethodType] } },
 					{ selection: "Corner market selection" },
 					{ selection: performanceSelection },
 					...(manualPendingId ? [{ id: manualPendingId }] : []),
+					...(customMethodBetId ? [{ id: customMethodBetId }] : []),
 				],
 			},
 		});

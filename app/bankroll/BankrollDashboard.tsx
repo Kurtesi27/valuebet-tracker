@@ -74,12 +74,7 @@ const percentFormatter = new Intl.NumberFormat("pt-PT", {
 	maximumFractionDigits: 2,
 });
 const DEFAULT_YEAR = 2026;
-const PERFORMANCE_BET_TYPES = [
-	"Multiplas",
-	"Boosted ODD",
-	"Simples",
-	"Desafio Bunde",
-] as const;
+const CUSTOM_BET_TYPES_STORAGE_KEY = "valuebet-tracker.custom-bet-types";
 const EMPTY_BET_TYPE_PERFORMANCE: BetTypePerformance = {
 	betType: "",
 	totalBets: 0,
@@ -155,6 +150,9 @@ export default function BankrollDashboard() {
 	const [requestError, setRequestError] = useState("");
 	const [manualDate, setManualDate] = useState("");
 	const [manualType, setManualType] = useState("Simples");
+	const [customBetTypes, setCustomBetTypes] = useState<string[]>([]);
+	const [creatingBetType, setCreatingBetType] = useState(false);
+	const [newBetType, setNewBetType] = useState("");
 	const [manualStake, setManualStake] = useState("");
 	const [manualProfit, setManualProfit] = useState("");
 	const [manualPending, setManualPending] = useState(false);
@@ -214,6 +212,68 @@ export default function BankrollDashboard() {
 			setManualDate(getLocalDateInputValue(DEFAULT_YEAR)),
 		);
 	}, []);
+
+	useEffect(() => {
+		void Promise.resolve().then(() => {
+			try {
+				const storedTypes = window.localStorage.getItem(
+					CUSTOM_BET_TYPES_STORAGE_KEY,
+				);
+				if (!storedTypes) return;
+				const parsed: unknown = JSON.parse(storedTypes);
+				if (
+					Array.isArray(parsed) &&
+					parsed.every(
+						(type) => typeof type === "string" && type.trim().length <= 80,
+					)
+				) {
+					setCustomBetTypes(
+						parsed.filter((type) => type.trim().length > 0),
+					);
+				}
+			} catch (error) {
+				console.error("[BANKROLL] Failed to load custom bet types:", error);
+				setFormError("Não foi possível carregar os métodos de aposta guardados.");
+			}
+		});
+	}, []);
+
+	function addCustomBetType() {
+		const value = newBetType.trim();
+		if (!value || value.length > 80 || /[\u0000-\u001f\u007f]/.test(value)) {
+			setFormError("Indique um nome de método válido (até 80 caracteres).");
+			return;
+		}
+		const existingType = [
+			...(data?.betTypes ?? BANKROLL_BET_TYPES),
+			...customBetTypes,
+		].find((type) => normalizeBetText(type) === normalizeBetText(value));
+		if (existingType) {
+			setManualType(existingType);
+			setFormError("");
+			setCreatingBetType(false);
+			setNewBetType("");
+			return;
+		}
+
+		const updatedTypes = [...customBetTypes, value];
+		try {
+			window.localStorage.setItem(
+				CUSTOM_BET_TYPES_STORAGE_KEY,
+				JSON.stringify(updatedTypes),
+			);
+		} catch (error) {
+			console.error("[BANKROLL] Failed to save custom bet type:", error);
+			setFormError("Não foi possível guardar o novo método neste navegador.");
+			return;
+		}
+		setCustomBetTypes(updatedTypes);
+		setManualType(value);
+		setFormError("");
+		setFormMessage(`Método "${value}" criado.`);
+		setCreatingBetType(false);
+		setNewBetType("");
+	}
 
 	async function handleManualSubmit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -388,6 +448,12 @@ export default function BankrollDashboard() {
 	}
 
 	const activeData = data?.selectedYear === selectedYear ? data : null;
+	const availableBetTypes = [
+		...new Set([
+			...(activeData?.betTypes ?? BANKROLL_BET_TYPES),
+			...customBetTypes,
+		]),
+	];
 	const summary = activeData?.summary;
 	const periodSummary = monthFilter
 		? activeData?.selectedMonthSummary
@@ -627,7 +693,7 @@ export default function BankrollDashboard() {
 							aria-label="Tipo de aposta"
 							className="flex gap-2 overflow-x-auto pb-3"
 						>
-							{PERFORMANCE_BET_TYPES.map((betType) => (
+							{availableBetTypes.map((betType) => (
 								<button
 									key={betType}
 									id={`performance-tab-${normalizeBetText(betType).replace(/\s+/g, "-")}`}
@@ -782,18 +848,57 @@ export default function BankrollDashboard() {
 							</label>
 							<label className="grid gap-1.5 text-sm font-medium">
 								Tipo de aposta
-								<select
-									required
-									value={manualType}
-									onChange={(event) => setManualType(event.target.value)}
-									className="h-10 rounded-md border border-[var(--line-strong)] bg-white px-3 outline-none focus:border-[var(--accent-strong)] focus:ring-2 focus:ring-emerald-100"
-								>
-									{BANKROLL_BET_TYPES.map((betType) => (
-										<option key={betType} value={betType}>
-											{betType}
-										</option>
-									))}
-								</select>
+								<div className="flex gap-2">
+									<select
+										required
+										value={manualType}
+										onChange={(event) => setManualType(event.target.value)}
+										className="h-10 min-w-0 flex-1 rounded-md border border-[var(--line-strong)] bg-white px-3 outline-none focus:border-[var(--accent-strong)] focus:ring-2 focus:ring-emerald-100"
+									>
+										{availableBetTypes.map((betType) => (
+											<option key={betType} value={betType}>
+												{betType}
+											</option>
+										))}
+									</select>
+									<button
+										type="button"
+										onClick={() => {
+											setCreatingBetType((creating) => !creating);
+											setNewBetType("");
+											setFormError("");
+										}}
+										className="shrink-0 rounded-md border border-[var(--line-strong)] px-3 text-xs font-semibold text-[var(--accent-strong)] hover:bg-[var(--surface-muted)]"
+									>
+										+ Criar método
+									</button>
+								</div>
+								{creatingBetType && (
+									<div className="grid gap-2">
+										<input
+											autoFocus
+											maxLength={80}
+											value={newBetType}
+											onChange={(event) => setNewBetType(event.target.value)}
+											onKeyDown={(event) => {
+												if (event.key === "Enter") {
+													event.preventDefault();
+													addCustomBetType();
+												}
+											}}
+											placeholder="Nome do novo método"
+											aria-label="Nome do novo método de aposta"
+											className="h-10 rounded-md border border-[var(--line-strong)] bg-white px-3 outline-none focus:border-[var(--accent-strong)] focus:ring-2 focus:ring-emerald-100"
+										/>
+										<button
+											type="button"
+											onClick={addCustomBetType}
+											className="h-9 rounded-md bg-[var(--dark-panel)] px-3 text-xs font-semibold text-white hover:opacity-90"
+										>
+											Adicionar método
+										</button>
+									</div>
+								)}
 							</label>
 							<label className="grid gap-1.5 text-sm font-medium">
 								Stake (€)
@@ -982,7 +1087,7 @@ export default function BankrollDashboard() {
 									className="max-w-44 bg-transparent pr-2 font-medium outline-none"
 								>
 									<option value="">Todos os tipos</option>
-									{BANKROLL_BET_TYPES.map((betType) => (
+									{availableBetTypes.map((betType) => (
 										<option key={betType} value={betType}>
 											{betType}
 										</option>

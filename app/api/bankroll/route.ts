@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import {
 	BANKROLL_BET_TYPES,
 	normalizeBetText,
+	resolveBetType,
 } from "@/lib/bankroll-types";
 
 const INITIAL_BANKROLL = 500;
@@ -14,12 +15,6 @@ function parsePositiveInteger(value: string | null, fallback: number): number {
 	if (!value || !/^\d+$/.test(value)) return fallback;
 	const parsed = Number(value);
 	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function canonicalBetType(value: string): string | undefined {
-	return BANKROLL_BET_TYPES.find(
-		(betType) => normalizeBetText(betType) === normalizeBetText(value),
-	);
 }
 
 type BetTypePerformance = {
@@ -104,7 +99,7 @@ export async function GET(request: Request) {
 				}
 			: yearWhere;
 
-		const [allBets, monthBets, recordedDates] = await Promise.all([
+		const [allBets, monthBets, recordedDates, recordedBetTypes] = await Promise.all([
 			prisma.betLog.findMany({
 				where: yearWhere,
 				orderBy: [{ date: "desc" }, { createdAt: "desc" }],
@@ -136,6 +131,11 @@ export async function GET(request: Request) {
 			prisma.betLog.findMany({
 				where: { matchId: null },
 				select: { date: true },
+			}),
+			prisma.betLog.findMany({
+				where: { matchId: null },
+				distinct: ["betType"],
+				select: { betType: true },
 			}),
 		]);
 
@@ -179,7 +179,7 @@ export async function GET(request: Request) {
 			let performance = performanceByType.get(normalizedType);
 			if (!performance) {
 				const betType =
-					(canonicalBetType(bet.betType) ?? bet.betType?.trim()) || "Outro";
+					(resolveBetType(bet.betType) ?? bet.betType?.trim()) || "Outro";
 				performance = {
 					betType,
 					totalBets: 0,
@@ -320,7 +320,20 @@ export async function GET(request: Request) {
 			availableMonths,
 			monthly: [...monthlyProfits].map(([month, profit]) => ({ month, profit })),
 			betTypePerformance,
-			betTypes: BANKROLL_BET_TYPES,
+			betTypes: [
+				...BANKROLL_BET_TYPES,
+				...recordedBetTypes
+					.map((record) => record.betType)
+					.filter(
+						(betType) =>
+							!BANKROLL_BET_TYPES.some(
+								(builtInType) =>
+									normalizeBetText(builtInType) ===
+									normalizeBetText(betType),
+							),
+					)
+					.sort((first, second) => first.localeCompare(second, "pt-PT")),
+			],
 			entries: {
 				bets,
 				page,
@@ -354,7 +367,7 @@ function isManualBetRequest(value: unknown): value is ManualBetRequest {
 		date !== null &&
 		Number.isFinite(date.getTime()) &&
 		typeof request.betType === "string" &&
-		canonicalBetType(request.betType) !== undefined &&
+		resolveBetType(request.betType) !== undefined &&
 		typeof request.stake === "number" &&
 		Number.isFinite(request.stake) &&
 		request.stake > 0 &&
@@ -394,7 +407,7 @@ export async function POST(request: Request) {
 			data: {
 				matchId: null,
 				date: new Date(body.date),
-				betType: canonicalBetType(body.betType) ?? BANKROLL_BET_TYPES[0],
+				betType: resolveBetType(body.betType) ?? BANKROLL_BET_TYPES[0],
 				stake: body.stake,
 				profit: body.pending ? 0 : (body.profit ?? 0),
 				status,

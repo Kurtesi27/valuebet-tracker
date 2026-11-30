@@ -128,6 +128,16 @@ export async function getProbabilityTrackingData(filters: {
 		);
 	}
 	const whereClause = Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}`;
+	const teamConditions: Prisma.Sql[] = [
+		Prisma.sql`"selection" IN ('home', 'away')`,
+	];
+	if (filters.leagueKey) {
+		teamConditions.push(Prisma.sql`"leagueKey" = ${filters.leagueKey}`);
+	}
+	const teamWhereClause = Prisma.sql`WHERE ${Prisma.join(
+		teamConditions,
+		" AND ",
+	)}`;
 	const rows = await prisma.$queryRaw<
 		{
 			bucket: number;
@@ -159,13 +169,13 @@ export async function getProbabilityTrackingData(filters: {
 			orderBy: { leagueKey: "asc" },
 		}),
 		prisma.$queryRaw<{ team: string }[]>`
-			SELECT CASE
+			SELECT DISTINCT CASE
 				WHEN "selection" = 'home' THEN "homeTeam"
 				WHEN "selection" = 'away' THEN "awayTeam"
 				ELSE NULL
 			END AS team
 			FROM "ProbabilityForecast"
-			WHERE "selection" IN ('home', 'away')
+			${teamWhereClause}
 			ORDER BY team
 		`,
 	]);
